@@ -101,11 +101,246 @@ index 0000000..3fbd49a
 +          name: vendor-dashboard-linux
 +          path: vendor-dashboard-linux.tar.gz
 +          if-no-files-found: error
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..29a3a50
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,43 @@
++# Miscellaneous
++*.class
++*.log
++*.pyc
++*.swp
++.DS_Store
++.atom/
++.buildlog/
++.history
++.svn/
++migrate_working_dir/
++
++# IntelliJ related
++*.iml
++*.ipr
++*.iws
++.idea/
++
++# The .vscode folder contains launch configuration and tasks you configure in
++# VS Code which you may wish to be included in version control, so this line
++# is commented out by default.
++#.vscode/
++
++# Flutter/Dart/Pub related
++**/doc/api/
++**/ios/Flutter/.last_build_id
++.dart_tool/
++.flutter-plugins
++.flutter-plugins-dependencies
++.pub-cache/
++.pub/
++/build/
++
++# Symbolication related
++app.*.symbols
++
++# Obfuscation related
++app.*.map.json
++
++# Android Studio will place build artifacts here
++/android/app/debug
++/android/app/profile
++/android/app/release
+diff --git a/.metadata b/.metadata
+new file mode 100644
+index 0000000..e9e5b3b
+--- /dev/null
++++ b/.metadata
+@@ -0,0 +1,30 @@
++# This file tracks properties of this Flutter project.
++# Used by Flutter tool to assess capabilities and perform upgrades etc.
++#
++# This file should be version controlled and should not be manually edited.
++
++version:
++  revision: "dec2ee5c1f98f8e84a7d5380c05eb8a3d0a81668"
++  channel: "stable"
++
++project_type: app
++
++# Tracks metadata for the flutter migrate command
++migration:
++  platforms:
++    - platform: root
++      create_revision: dec2ee5c1f98f8e84a7d5380c05eb8a3d0a81668
++      base_revision: dec2ee5c1f98f8e84a7d5380c05eb8a3d0a81668
++    - platform: web
++      create_revision: dec2ee5c1f98f8e84a7d5380c05eb8a3d0a81668
++      base_revision: dec2ee5c1f98f8e84a7d5380c05eb8a3d0a81668
++
++  # User provided section
++
++  # List of Local paths (relative to this file) that should be
++  # ignored by the migrate tool.
++  #
++  # Files that are not part of the templates will be ignored by default.
++  unmanaged_files:
++    - 'lib/main.dart'
++    - 'ios/Runner.xcodeproj/project.pbxproj'
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..a333ac2
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,16 @@
++# vendor_dashboard
++
++A new Flutter project.
++
++## Getting Started
++
++This project is a starting point for a Flutter application.
++
++A few resources to get you started if this is your first Flutter project:
++
++- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
++- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
++
++For help getting started with Flutter development, view the
++[online documentation](https://docs.flutter.dev/), which offers tutorials,
++samples, guidance on mobile development, and a full API reference.
+diff --git a/analysis_options.yaml b/analysis_options.yaml
+new file mode 100644
+index 0000000..0d29021
+--- /dev/null
++++ b/analysis_options.yaml
+@@ -0,0 +1,28 @@
++# This file configures the analyzer, which statically analyzes Dart code to
++# check for errors, warnings, and lints.
++#
++# The issues identified by the analyzer are surfaced in the UI of Dart-enabled
++# IDEs (https://dart.dev/tools#ides-and-editors). The analyzer can also be
++# invoked from the command line by running `flutter analyze`.
++
++# The following line activates a set of recommended lints for Flutter apps,
++# packages, and plugins designed to encourage good coding practices.
++include: package:flutter_lints/flutter.yaml
++
++linter:
++  # The lint rules applied to this project can be customized in the
++  # section below to disable rules from the `package:flutter_lints/flutter.yaml`
++  # included above or to enable additional rules. A list of all available lints
++  # and their documentation is published at https://dart.dev/lints.
++  #
++  # Instead of disabling a lint rule for the entire project in the
++  # section below, it can also be suppressed for a single line of code
++  # or a specific dart file by using the `// ignore: name_of_lint` and
++  # `// ignore_for_file: name_of_lint` syntax on the line or in the file
++  # producing the lint.
++  rules:
++    # avoid_print: false  # Uncomment to disable the `avoid_print` rule
++    # prefer_single_quotes: true  # Uncomment to enable the `prefer_single_quotes` rule
++
++# Additional information about this file can be found at
++# https://dart.dev/guides/language/analysis-options
+diff --git a/assets/fonts/ElMessiri-Variable.ttf b/assets/fonts/ElMessiri-Variable.ttf
+new file mode 100644
+index 0000000..37a6eee
+Binary files /dev/null and b/assets/fonts/ElMessiri-Variable.ttf differ
+diff --git a/lib/main.dart b/lib/main.dart
+index f401122..2b61bbe 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -3,18 +3,22 @@ import 'package:shared_preferences/shared_preferences.dart';
+ import 'screens/main_shell.dart';
+ import 'theme/app_theme.dart';
+ import 'services/notification_service.dart';
++import 'services/app_lock.dart';
++import 'screens/lock_gate.dart';
+ 
+ void main() async {
+   WidgetsFlutterBinding.ensureInitialized();
+   final prefs  = await SharedPreferences.getInstance();
+   final isDark = prefs.getBool('dark_mode') ?? true;
++  final locked = await AppLock.isEnabled();
+   await NotificationService.init();
+-  runApp(VendorApp(initialDark: isDark));
++  runApp(VendorApp(initialDark: isDark, locked: locked));
+ }
+ 
+ class VendorApp extends StatefulWidget {
+   final bool initialDark;
+-  const VendorApp({super.key, required this.initialDark});
++  final bool locked;
++  const VendorApp({super.key, required this.initialDark, this.locked = false});
+   @override State<VendorApp> createState() => _VendorAppState();
+ }
+ 
+@@ -36,6 +40,9 @@ class _VendorAppState extends State<VendorApp> {
+     theme:     AppTheme.light(),
+     darkTheme: AppTheme.dark(),
+     themeMode: _isDark ? ThemeMode.dark : ThemeMode.light,
+-    home: MainShell(onToggleTheme: _toggleTheme, isDark: _isDark),
++    home: LockGate(
++      initiallyLocked: widget.locked,
++      child: MainShell(onToggleTheme: _toggleTheme, isDark: _isDark),
++    ),
+   );
+ }
+diff --git a/lib/main_preview.dart b/lib/main_preview.dart
+new file mode 100644
+index 0000000..e734fee
+--- /dev/null
++++ b/lib/main_preview.dart
+@@ -0,0 +1,44 @@
++// معاينة للصور بس (مش نسخة إصدار): بترسم الشاشات الحقيقية ببيانات وهمية
++// عشان نقدر ناخد سكرينشوتس على الويب من غير قاعدة البيانات.
++import 'package:flutter/material.dart';
++import 'screens/lock_screen.dart';
++import 'screens/settings/settings_screen.dart';
++import 'screens/systems/add_system_screen.dart';
++import 'theme/app_theme.dart';
++
++void main() {
++  final params = Uri.base.queryParameters;
++  final screen = params['screen'] ?? 'lock';
++  final dark = params['theme'] != 'light';
++  runApp(PreviewApp(screen: screen, dark: dark));
++}
++
++class PreviewApp extends StatelessWidget {
++  final String screen;
++  final bool dark;
++  const PreviewApp({super.key, required this.screen, required this.dark});
++
++  @override
++  Widget build(BuildContext context) {
++    return MaterialApp(
++      title: 'معاينة',
++      debugShowCheckedModeBanner: false,
++      theme: AppTheme.light(),
++      darkTheme: AppTheme.dark(),
++      themeMode: dark ? ThemeMode.dark : ThemeMode.light,
++      home: _screen(),
++    );
++  }
++
++  Widget _screen() {
++    switch (screen) {
++      case 'settings':
++        return SettingsScreen(onToggleTheme: () {}, isDark: dark);
++      case 'add-system':
++        return const AddSystemScreen();
++      case 'lock':
++      default:
++        return LockScreen(onUnlocked: () {});
++    }
++  }
++}
 diff --git a/lib/models/models.dart b/lib/models/models.dart
-index 61a70df..eeb8779 100644
+index 61a70df..571e88a 100644
 --- a/lib/models/models.dart
 +++ b/lib/models/models.dart
-@@ -9,8 +9,11 @@ class SystemModel {
+@@ -9,8 +9,12 @@ class SystemModel {
    final List<SystemVersion> versions;
    final DateTime     createdAt;
    final String?      iconBase64;
@@ -116,16 +351,18 @@ index 61a70df..eeb8779 100644
 +  final String?      edPrivateEnc; // بذرة المفتاح الرئيسي مشفّرة (MFENC1:...)
 +  final String?      edPublicPem;  // المفتاح العام اللي بيتحط في البرنامج
 +  final String       productCode;  // كود المنتج جوه المفتاح (مثال: nabd-clinic)
++  final int?         colorValue;   // لون النظام (0xAARRGGBB)
  
    SystemModel({
      this.id,
-@@ -22,11 +25,20 @@ class SystemModel {
+@@ -22,11 +26,21 @@ class SystemModel {
      this.iconBase64,
      this.licenseType = LicenseType.ecdsa,
      this.hmacSecret,
 +    this.edPrivateEnc,
 +    this.edPublicPem,
 +    this.productCode = '',
++    this.colorValue,
    });
  
    /// هل السيستم ده HMAC؟
@@ -140,7 +377,7 @@ index 61a70df..eeb8779 100644
    Map<String, dynamic> toMap() => {
      'id':               id,
      'name':             name,
-@@ -35,10 +47,21 @@ class SystemModel {
+@@ -35,10 +49,22 @@ class SystemModel {
      'versions_json':    jsonEncode(versions.map((v) => v.toMap()).toList()),
      'created_at':       createdAt.toIso8601String(),
      'icon_base64':      iconBase64,
@@ -150,6 +387,7 @@ index 61a70df..eeb8779 100644
 +    'ed_private_enc':   edPrivateEnc,
 +    'ed_public_pem':    edPublicPem,
 +    'product_code':     productCode,
++    'color_value':      colorValue,
    };
  
 +  static String _licenseTypeName(LicenseType type) {
@@ -163,7 +401,7 @@ index 61a70df..eeb8779 100644
    factory SystemModel.fromMap(Map<String, dynamic> m) {
      List<SystemVersion> vers = [];
      try {
-@@ -46,6 +69,9 @@ class SystemModel {
+@@ -46,6 +72,9 @@ class SystemModel {
        vers = raw.map((e) => SystemVersion.fromMap(e as Map<String, dynamic>)).toList();
      } catch (_) {}
      final typeStr = m['license_type'] as String? ?? 'ecdsa';
@@ -173,7 +411,7 @@ index 61a70df..eeb8779 100644
      return SystemModel(
        id:               m['id'] as int?,
        name:             m['name'] as String,
-@@ -54,8 +80,11 @@ class SystemModel {
+@@ -54,8 +83,12 @@ class SystemModel {
        versions:         vers,
        createdAt:        DateTime.parse(m['created_at'] as String),
        iconBase64:       m['icon_base64'] as String?,
@@ -183,6 +421,7 @@ index 61a70df..eeb8779 100644
 +      edPrivateEnc:     m['ed_private_enc'] as String?,
 +      edPublicPem:      m['ed_public_pem'] as String?,
 +      productCode:      m['product_code'] as String? ?? '',
++      colorValue:       m['color_value'] as int?,
      );
    }
  }
@@ -340,7 +579,7 @@ index 2fa24d7..8016e56 100644
      if (_client.fullPhone.isEmpty) {
        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
 diff --git a/lib/screens/home/home_screen.dart b/lib/screens/home/home_screen.dart
-index 4334e86..6343e19 100644
+index 4334e86..1f122d1 100644
 --- a/lib/screens/home/home_screen.dart
 +++ b/lib/screens/home/home_screen.dart
 @@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
@@ -372,6 +611,15 @@ index 4334e86..6343e19 100644
    }
  
    @override
+@@ -74,7 +87,7 @@ class _HomeScreenState extends State<HomeScreen> {
+       appBar: AppBar(
+         title: Column(children: [
+           const Text('لوحة البائع', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+-          Text('إدارة الأنظمة والتراخيص',
++          Text(BuildConfig.isCustomer ? BuildConfig.brandLine : 'إدارة الأنظمة والتراخيص',
+             style: TextStyle(fontSize: 11,
+               color: isDark ? AppColors.lightBlue : AppColors.lightSubText)),
+         ]),
 @@ -121,15 +134,16 @@ class _HomeScreenState extends State<HomeScreen> {
                    const SizedBox(width: 8),
                    const Expanded(child: Text('الأنظمة والمنتجات',
@@ -398,24 +646,232 @@ index 4334e86..6343e19 100644
                  ]),
                  const SizedBox(height: 8),
  
+@@ -185,9 +199,12 @@ class _SystemCard extends StatelessWidget {
+                 Container(
+                   width: 54, height: 54,
+                   decoration: BoxDecoration(
+-                    gradient: hasIcon ? null : const LinearGradient(
+-                      colors: [AppColors.primaryBlue, AppColors.accentBlue],
+-                      begin: Alignment.topLeft, end: Alignment.bottomRight,
++                    gradient: hasIcon ? null : LinearGradient(
++                      colors: system.colorValue != null
++                          ? [Color(system.colorValue!), Color(system.colorValue!).withOpacity(0.65)]
++                          : [AppColors.primaryBlue, AppColors.accentBlue],
++                      begin: Alignment.topLeft,
++                      end: Alignment.bottomRight,
+                     ),
+                     borderRadius: BorderRadius.circular(14),
+                     image: hasIcon ? DecorationImage(
+diff --git a/lib/screens/lock_gate.dart b/lib/screens/lock_gate.dart
+new file mode 100644
+index 0000000..773b660
+--- /dev/null
++++ b/lib/screens/lock_gate.dart
+@@ -0,0 +1,80 @@
++import 'dart:async';
++
++import 'package:flutter/material.dart';
++import '../services/app_lock.dart';
++import 'lock_screen.dart';
++
++/// بيلف التطبيق كله: بيقفله عند الفتح، وبعد ١٠ دقايق من غير تفاعل،
++/// وكل ما التطبيق يرجع من الخلفية.
++class LockGate extends StatefulWidget {
++  final Widget child;
++  final bool initiallyLocked;
++  const LockGate({super.key, required this.child, required this.initiallyLocked});
++
++  @override
++  State<LockGate> createState() => _LockGateState();
++}
++
++class _LockGateState extends State<LockGate> with WidgetsBindingObserver {
++  late bool _locked;
++  bool _enabled = false;
++  Timer? _idleTimer;
++
++  @override
++  void initState() {
++    super.initState();
++    _locked = widget.initiallyLocked;
++    WidgetsBinding.instance.addObserver(this);
++    AppLock.isEnabled().then((value) {
++      if (!mounted) return;
++      setState(() => _enabled = value);
++      _restartIdleTimer();
++    });
++  }
++
++  @override
++  void dispose() {
++    WidgetsBinding.instance.removeObserver(this);
++    _idleTimer?.cancel();
++    super.dispose();
++  }
++
++  @override
++  void didChangeAppLifecycleState(AppLifecycleState state) {
++    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
++      if (_enabled) _lock();
++    } else if (state == AppLifecycleState.resumed) {
++      _restartIdleTimer();
++    }
++  }
++
++  void _lock() {
++    _idleTimer?.cancel();
++    if (!mounted || !_enabled) return;
++    setState(() => _locked = true);
++  }
++
++  void _unlock() {
++    setState(() => _locked = false);
++    _restartIdleTimer();
++  }
++
++  void _restartIdleTimer() {
++    _idleTimer?.cancel();
++    if (!_enabled || _locked) return;
++    _idleTimer = Timer(AppLock.idleTimeout, _lock);
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    if (_locked) {
++      return LockScreen(onUnlocked: _unlock);
++    }
++    return Listener(
++      behavior: HitTestBehavior.translucent,
++      onPointerDown: (_) => _restartIdleTimer(),
++      onPointerMove: (_) => _restartIdleTimer(),
++      child: widget.child,
++    );
++  }
++}
+diff --git a/lib/screens/lock_screen.dart b/lib/screens/lock_screen.dart
+new file mode 100644
+index 0000000..a3ace29
+--- /dev/null
++++ b/lib/screens/lock_screen.dart
+@@ -0,0 +1,90 @@
++import 'package:flutter/material.dart';
++import '../services/app_lock.dart';
++import '../services/build_config.dart';
++import '../theme/app_theme.dart';
++
++/// شاشة القفل: بتظهر عند فتح التطبيق وبعد ١٠ دقايق خمول.
++class LockScreen extends StatefulWidget {
++  final VoidCallback onUnlocked;
++  const LockScreen({super.key, required this.onUnlocked});
++
++  @override
++  State<LockScreen> createState() => _LockScreenState();
++}
++
++class _LockScreenState extends State<LockScreen> {
++  final _controller = TextEditingController();
++  bool _busy = false;
++  String? _error;
++
++  Future<void> _unlock() async {
++    if (_controller.text.isEmpty) return;
++    setState(() { _busy = true; _error = null; });
++    final ok = await AppLock.verify(_controller.text);
++    if (!mounted) return;
++    if (ok) {
++      _controller.clear();
++      widget.onUnlocked();
++    } else {
++      setState(() { _error = 'كلمة السر غلط'; _busy = false; });
++    }
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final isDark = Theme.of(context).brightness == Brightness.dark;
++    return Scaffold(
++      body: Center(
++        child: ConstrainedBox(
++          constraints: const BoxConstraints(maxWidth: 380),
++          child: Padding(
++            padding: const EdgeInsets.all(24),
++            child: Column(
++              mainAxisSize: MainAxisSize.min,
++              children: [
++                Container(
++                  width: 64, height: 64,
++                  decoration: BoxDecoration(
++                    gradient: const LinearGradient(
++                      colors: [AppColors.primaryBlue, AppColors.purple]),
++                    borderRadius: BorderRadius.circular(18),
++                  ),
++                  child: const Icon(Icons.lock_rounded, color: Colors.white, size: 30),
++                ),
++                const SizedBox(height: 16),
++                const Text('التطبيق مقفول',
++                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
++                const SizedBox(height: 6),
++                Text(BuildConfig.brandLine,
++                  style: TextStyle(fontSize: 12,
++                    color: isDark ? Colors.white54 : AppColors.lightSubText)),
++                const SizedBox(height: 24),
++                TextField(
++                  controller: _controller,
++                  obscureText: true,
++                  autofocus: true,
++                  textDirection: TextDirection.ltr,
++                  onSubmitted: (_) => _unlock(),
++                  decoration: InputDecoration(
++                    labelText: 'كلمة السر',
++                    errorText: _error,
++                    prefixIcon: const Icon(Icons.key_rounded, size: 20),
++                  ),
++                ),
++                const SizedBox(height: 16),
++                SizedBox(
++                  width: double.infinity,
++                  child: FilledButton.icon(
++                    icon: const Icon(Icons.lock_open_rounded, size: 18),
++                    label: Text(_busy ? '…' : 'فتح'),
++                    onPressed: _busy ? null : _unlock,
++                  ),
++                ),
++              ],
++            ),
++          ),
++        ),
++      ),
++    );
++  }
++}
 diff --git a/lib/screens/settings/settings_screen.dart b/lib/screens/settings/settings_screen.dart
-index fdaae7b..4702687 100644
+index fdaae7b..0e76142 100644
 --- a/lib/screens/settings/settings_screen.dart
 +++ b/lib/screens/settings/settings_screen.dart
-@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
+@@ -2,6 +2,10 @@ import 'package:flutter/material.dart';
  import 'package:shared_preferences/shared_preferences.dart';
  import '../../theme/app_theme.dart';
  import '../../services/notification_service.dart';
 +import '../../services/build_config.dart';
 +import '../../services/updater.dart';
 +import '../../services/miftah_service.dart';
++import '../../services/app_lock.dart';
  
  class SettingsScreen extends StatefulWidget {
    final VoidCallback onToggleTheme;
-@@ -19,6 +22,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
-     _checkPermission();
-   }
+@@ -12,11 +16,129 @@ class SettingsScreen extends StatefulWidget {
  
+ class _SettingsScreenState extends State<SettingsScreen> {
+   bool _notifGranted = false;
++  bool _lockEnabled = false;
+ 
+   @override
+   void initState() {
+     super.initState();
+     _checkPermission();
++    _loadLock();
++  }
++
 +  Future<void> _checkForUpdates() async {
 +    if (BuildConfig.updateManifestUrl.isEmpty || BuildConfig.updatePublicKeyPem.isEmpty) {
 +      _showUpdateDialog('التحديث مش متظبط', 'البيلد ده مش متظبط بسيرفر تحديثات. '
@@ -462,10 +918,78 @@ index fdaae7b..4702687 100644
 +    );
 +  }
 +
++  Future<void> _loadLock() async {
++    final enabled = await AppLock.isEnabled();
++    if (mounted) setState(() => _lockEnabled = enabled);
++  }
++
++  Future<String?> _askPassword(String title, {String? hint}) async {
++    final controller = TextEditingController();
++    final result = await showDialog<String>(
++      context: context,
++      builder: (_) => AlertDialog(
++        title: Text(title, style: const TextStyle(fontSize: 16)),
++        content: TextField(
++          controller: controller,
++          obscureText: true,
++          autofocus: true,
++          textDirection: TextDirection.ltr,
++          decoration: InputDecoration(labelText: hint ?? 'كلمة السر'),
++        ),
++        actions: [
++          TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
++          FilledButton(
++            onPressed: () => Navigator.pop(context, controller.text),
++            child: const Text('حفظ')),
++        ],
++      ),
++    );
++    if (result == null || result.isEmpty) return null;
++    return result;
++  }
++
++  Future<void> _toggleLock(bool value) async {
++    if (value) {
++      final first = await _askPassword('كلمة سر التطبيق', hint: '٦ حروف على الأقل');
++      if (first == null) return;
++      if (first.length < 6) {
++        _showUpdateDialog('كلمة السر قصيرة', 'لازم ٦ حروف على الأقل.');
++        return;
++      }
++      final second = await _askPassword('تأكيد كلمة السر');
++      if (second == null) return;
++      if (first != second) {
++        _showUpdateDialog('مش متطابقة', 'كلمة السر والتأكيد مش زي بعض.');
++        return;
++      }
++      await AppLock.enable(first);
++    } else {
++      final current = await _askPassword('اكتب كلمة السر الحالية للتعطيل');
++      if (current == null) return;
++      if (!await AppLock.verify(current)) {
++        _showUpdateDialog('كلمة سر غلط', 'القفل لسه شغال.');
++        return;
++      }
++      await AppLock.disable();
++    }
++    await _loadLock();
++  }
++
++  Future<void> _changePassword() async {
++    final current = await _askPassword('كلمة السر الحالية');
++    if (current == null) return;
++    if (!await AppLock.verify(current)) {
++      _showUpdateDialog('كلمة سر غلط', 'مفيش تغيير.');
++      return;
++    }
++    final next = await _askPassword('كلمة السر الجديدة');
++    if (next == null || next.length < 6) return;
++    await AppLock.enable(next);
++    _showUpdateDialog('تم', 'كلمة السر اتغيرت. القفل التلقائي بعد ١٠ دقايق خمول.');
+   }
+ 
    Future<void> _checkPermission() async {
-     final granted = await NotificationService.requestPermission();
-     if (mounted) setState(() => _notifGranted = granted);
-@@ -47,6 +96,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
+@@ -47,6 +169,60 @@ class _SettingsScreenState extends State<SettingsScreen> {
            ),
            const SizedBox(height: 20),
  
@@ -481,6 +1005,33 @@ index fdaae7b..4702687 100644
 +                : 'نسخة المطوّر — توليد وإدارة المفاتيح',
 +            trailing: const Icon(Icons.chevron_left, size: 18),
 +          ),
++          const SizedBox(height: 20),
++
++          // ── القفل ──
++          _SectionHeader(text: 'الأمان'),
++          const SizedBox(height: 8),
++          _SettingsTile(
++            icon: _lockEnabled ? Icons.lock_rounded : Icons.lock_open_rounded,
++            iconColor: _lockEnabled ? AppColors.successGreen : AppColors.warningOrange,
++            title: 'قفل التطبيق بكلمة سر',
++            subtitle: _lockEnabled
++                ? 'مفعّل — قفل تلقائي بعد ١٠ دقايق خمول'
++                : 'غير مفعّل — أي حد يفتح الجهاز يفتح التطبيق',
++            trailing: Switch(
++              value: _lockEnabled,
++              onChanged: _toggleLock,
++              activeColor: AppColors.successGreen,
++            ),
++          ),
++          if (_lockEnabled)
++            _SettingsTile(
++              icon: Icons.password_rounded,
++              iconColor: AppColors.accentBlue,
++              title: 'تغيير كلمة السر',
++              subtitle: 'بتتخزن مشفّرة (PBKDF2) على الجهاز',
++              trailing: const Icon(Icons.chevron_left, size: 18),
++              onTap: _changePassword,
++            ),
 +          const SizedBox(height: 20),
 +
 +          // ── التحديث ──
@@ -499,7 +1050,7 @@ index fdaae7b..4702687 100644
            // ── الإشعارات ──
            _SectionHeader(text: 'الإشعارات'),
            const SizedBox(height: 8),
-@@ -150,13 +226,14 @@ class _SettingsTile extends StatelessWidget {
+@@ -150,13 +326,14 @@ class _SettingsTile extends StatelessWidget {
    final Color iconColor;
    final String title, subtitle;
    final Widget? trailing;
@@ -516,7 +1067,7 @@ index fdaae7b..4702687 100644
        margin: const EdgeInsets.only(bottom: 8),
        padding: const EdgeInsets.all(14),
        decoration: BoxDecoration(
-@@ -183,5 +260,11 @@ class _SettingsTile extends StatelessWidget {
+@@ -183,5 +360,11 @@ class _SettingsTile extends StatelessWidget {
          ),
        ]),
      );
@@ -529,7 +1080,7 @@ index fdaae7b..4702687 100644
    }
  }
 diff --git a/lib/screens/systems/add_system_screen.dart b/lib/screens/systems/add_system_screen.dart
-index 11e2fed..e2c1c22 100644
+index 11e2fed..692f2c3 100644
 --- a/lib/screens/systems/add_system_screen.dart
 +++ b/lib/screens/systems/add_system_screen.dart
 @@ -1,10 +1,13 @@
@@ -546,7 +1097,7 @@ index 11e2fed..e2c1c22 100644
  import '../../theme/app_theme.dart';
  import '../../widgets/widgets.dart';
  
-@@ -22,12 +25,21 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -22,12 +25,22 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
    final _secretCtrl   = TextEditingController();
    bool  _saving       = false;
  
@@ -565,24 +1116,32 @@ index 11e2fed..e2c1c22 100644
 +  String? _edPrivateEnc;   // البذرة مشفّرة — MFENC1:...
 +  String? _edPublicPem;    // المفتاح العام اللي بيتحط جوه البرنامج
 +  bool    _edBusy = false;
++  int?    _colorValue;
 +
    // قائمة النسخ
    final List<_VersionEntry> _versions = [];
  
-@@ -42,6 +54,9 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -42,6 +55,10 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
        _keyFileName      = 'مفتاح محمّل';
        _licenseType      = s.licenseType;
        _secretCtrl.text  = s.hmacSecret ?? '';
 +      _productCodeCtrl.text = s.productCode;
++      _colorValue       = s.colorValue;
 +      _edPrivateEnc     = s.edPrivateEnc;
 +      _edPublicPem      = s.edPublicPem;
        for (final v in s.versions) {
          _versions.add(_VersionEntry(
            nameCtrl: TextEditingController(text: v.name),
-@@ -71,6 +86,61 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -71,6 +88,67 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
      });
    }
  
++  static const List<Color> _swatches = [
++    AppColors.primaryBlue, AppColors.accentBlue, AppColors.cyan,
++    AppColors.successGreen, AppColors.warningOrange, AppColors.purple,
++    AppColors.errorRed, Color(0xFF2E8B57),
++  ];
++
 +  String? _passphraseProblem() {
 +    final pass = _passCtrl.text;
 +    if (pass.length < 8) return 'كلمة السر لازم ٨ حروف على الأقل';
@@ -641,7 +1200,7 @@ index 11e2fed..e2c1c22 100644
    Future<void> _save() async {
      if (!_formKey.currentState!.validate()) return;
  
-@@ -87,6 +157,20 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -87,6 +165,20 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
          backgroundColor: AppColors.errorRed));
        return;
      }
@@ -662,17 +1221,18 @@ index 11e2fed..e2c1c22 100644
  
      setState(() => _saving = true);
      try {
-@@ -109,6 +193,9 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -109,6 +201,10 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
          iconBase64:       widget.existing?.iconBase64,
          licenseType:      _licenseType,
          hmacSecret:       _licenseType == LicenseType.hmac ? _secretCtrl.text.trim() : null,
 +        edPrivateEnc:     _licenseType == LicenseType.ed25519 ? _edPrivateEnc : null,
 +        edPublicPem:      _licenseType == LicenseType.ed25519 ? _edPublicPem : null,
 +        productCode:      _productCodeCtrl.text.trim(),
++        colorValue:       _colorValue,
        );
        if (widget.existing == null) {
          await DatabaseService.insertSystem(system);
-@@ -125,6 +212,18 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -125,6 +221,18 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
  
    @override
    Widget build(BuildContext context) {
@@ -691,7 +1251,41 @@ index 11e2fed..e2c1c22 100644
      return Scaffold(
        appBar: AppBar(
          title: Text(widget.existing == null ? 'إضافة نظام جديد' : 'تعديل النظام'),
-@@ -149,14 +248,24 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -142,6 +250,33 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+             ),
+             const SizedBox(height: 16),
+ 
++            // ── لون النظام ───────────────────────────────────
++            const Text('لون النظام',
++              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
++            const SizedBox(height: 8),
++            Wrap(spacing: 10, runSpacing: 10, children: _swatches.map((color) {
++              final selected = (_colorValue ?? AppColors.primaryBlue.value) == color.value;
++              return GestureDetector(
++                onTap: () => setState(() => _colorValue = color.value),
++                child: Container(
++                  width: 34, height: 34,
++                  decoration: BoxDecoration(
++                    color: color,
++                    shape: BoxShape.circle,
++                    border: Border.all(
++                      color: selected ? Colors.white : Colors.transparent, width: 2),
++                    boxShadow: selected
++                        ? [BoxShadow(color: color.withOpacity(0.6), blurRadius: 8)]
++                        : null,
++                  ),
++                  child: selected
++                      ? const Icon(Icons.check, size: 18, color: Colors.white)
++                      : null,
++                ),
++              );
++            }).toList()),
++            const SizedBox(height: 18),
++
+             // ── نوع نظام الترخيص ─────────────────────────────
+             const Text('نوع نظام الترخيص',
+               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+@@ -149,14 +284,24 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
              Row(children: [
                Expanded(
                  child: _TypeChip(
@@ -719,7 +1313,7 @@ index 11e2fed..e2c1c22 100644
                Expanded(
                  child: _TypeChip(
                    label: '🔐 ECDSA (قديم)',
-@@ -196,6 +305,98 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -196,6 +341,98 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
                const SizedBox(height: 20),
              ],
  
@@ -818,6 +1412,125 @@ index 11e2fed..e2c1c22 100644
              // ── النسخ ────────────────────────────────────────
              Row(children: [
                const Text('نسخ الإصدار',
+diff --git a/lib/screens/systems/system_detail_screen.dart b/lib/screens/systems/system_detail_screen.dart
+index 3af46bb..b870854 100644
+--- a/lib/screens/systems/system_detail_screen.dart
++++ b/lib/screens/systems/system_detail_screen.dart
+@@ -50,6 +50,38 @@ class _SystemDetailScreenState extends State<SystemDetailScreen>
+       appBar: AppBar(
+         title: Text(_sys.name),
+         actions: [
++          IconButton(
++            icon: const Icon(Icons.delete_outline, color: AppColors.errorRed),
++            tooltip: 'حذف النظام',
++            onPressed: () async {
++              final ok = await showDialog<bool>(
++                context: context,
++                builder: (_) => AlertDialog(
++                  title: const Text('حذف النظام', style: TextStyle(fontSize: 16)),
++                  content: Text('هتحذف «${_sys.name}» وكل عملائه ومفاتيحهم. '
++                      'مش هينفع ترجع. متأكد؟',
++                      style: const TextStyle(fontSize: 13)),
++                  actions: [
++                    TextButton(onPressed: () => Navigator.pop(context, false),
++                      child: const Text('إلغاء')),
++                    TextButton(onPressed: () => Navigator.pop(context, true),
++                      child: const Text('حذف', style: TextStyle(color: AppColors.errorRed))),
++                  ],
++                ),
++              );
++              if (ok != true) return;
++              try {
++                await DatabaseService.deleteSystem(_sys.id!);
++                if (mounted) Navigator.pop(context, true);
++              } catch (e) {
++                if (mounted) {
++                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
++                    content: Text(e is StateError ? e.message : 'مش قادر أحذف: $e'),
++                    backgroundColor: AppColors.errorRed));
++                }
++              }
++            },
++          ),
+           IconButton(icon: const Icon(Icons.edit_outlined),
+             onPressed: () async {
+               await Navigator.push(context,
+diff --git a/lib/services/app_lock.dart b/lib/services/app_lock.dart
+new file mode 100644
+index 0000000..edf7097
+--- /dev/null
++++ b/lib/services/app_lock.dart
+@@ -0,0 +1,70 @@
++import 'dart:convert';
++import 'dart:math';
++
++import 'package:cryptography/cryptography.dart';
++import 'package:shared_preferences/shared_preferences.dart';
++
++/// قفل التطبيق بكلمة سر + قفل تلقائي بعد خمول.
++///
++/// كلمة السر بتتخزن كـ PBKDF2-SHA256 (150k دورة) مع ملح عشوائي — مش نص صريح.
++/// القفل ده بيحمي الجهاز من حد يفتح التطبيق ويولّد مفاتيح، وهو مش بديل عن
++/// تشفير المفتاح الرئيسي (ده بيتعمل في MiftahService.encryptSeed).
++class AppLock {
++  static const String _keyEnabled = 'lock_enabled';
++  static const String _keySalt    = 'lock_salt';
++  static const String _keyHash    = 'lock_hash';
++  static const int    iterations  = 150000;
++
++  /// مهلة القفل التلقائي بعد آخر تفاعل.
++  static const Duration idleTimeout = Duration(minutes: 10);
++
++  static Future<bool> isEnabled() async {
++    final prefs = await SharedPreferences.getInstance();
++    return prefs.getBool(_keyEnabled) ?? false;
++  }
++
++  static Future<void> enable(String password) async {
++    final prefs = await SharedPreferences.getInstance();
++    final salt = _randomBytes(16);
++    final hash = await _derive(password, salt);
++    await prefs.setString(_keySalt, base64.encode(salt));
++    await prefs.setString(_keyHash, base64.encode(hash));
++    await prefs.setBool(_keyEnabled, true);
++  }
++
++  static Future<bool> verify(String password) async {
++    final prefs = await SharedPreferences.getInstance();
++    final saltB64 = prefs.getString(_keySalt);
++    final hashB64 = prefs.getString(_keyHash);
++    if (saltB64 == null || hashB64 == null) return false;
++    final derived = await _derive(password, base64.decode(saltB64));
++    return _constantTimeEquals(derived, base64.decode(hashB64));
++  }
++
++  static Future<void> disable() async {
++    final prefs = await SharedPreferences.getInstance();
++    await prefs.remove(_keySalt);
++    await prefs.remove(_keyHash);
++    await prefs.setBool(_keyEnabled, false);
++  }
++
++  static Future<List<int>> _derive(String password, List<int> salt) async {
++    final pbkdf2 = Pbkdf2(macAlgorithm: Hmac.sha256(), iterations: iterations, bits: 256);
++    final key = await pbkdf2.deriveKeyFromPassword(password: password, nonce: salt);
++    return key.extractBytes();
++  }
++
++  static bool _constantTimeEquals(List<int> a, List<int> b) {
++    if (a.length != b.length) return false;
++    var diff = 0;
++    for (var i = 0; i < a.length; i++) {
++      diff |= a[i] ^ b[i];
++    }
++    return diff == 0;
++  }
++
++  static List<int> _randomBytes(int length) {
++    final random = Random.secure();
++    return List<int>.generate(length, (_) => random.nextInt(256));
++  }
++}
 diff --git a/lib/services/build_config.dart b/lib/services/build_config.dart
 new file mode 100644
 index 0000000..55d9eb9
@@ -858,7 +1571,7 @@ index 0000000..55d9eb9
 +  static const String renewMessage = 'للتجديد يرجى التوجه للمطور';
 +}
 diff --git a/lib/services/database_service.dart b/lib/services/database_service.dart
-index 1d3cf72..a83920d 100644
+index 1d3cf72..97ea5ea 100644
 --- a/lib/services/database_service.dart
 +++ b/lib/services/database_service.dart
 @@ -12,7 +12,7 @@ class DatabaseService {
@@ -866,11 +1579,11 @@ index 1d3cf72..a83920d 100644
    static Future<Database> _init() async {
      final path = join(await getDatabasesPath(), 'vendor.db');
 -    return openDatabase(path, version: 4, onCreate: _onCreate, onUpgrade: _onUpgrade);
-+    return openDatabase(path, version: 5, onCreate: _onCreate, onUpgrade: _onUpgrade);
++    return openDatabase(path, version: 6, onCreate: _onCreate, onUpgrade: _onUpgrade);
    }
  
    static Future<void> _onCreate(Database db, int version) async {
-@@ -26,7 +26,10 @@ class DatabaseService {
+@@ -26,7 +26,11 @@ class DatabaseService {
          created_at TEXT NOT NULL,
          icon_base64 TEXT,
          license_type TEXT NOT NULL DEFAULT 'ecdsa',
@@ -878,14 +1591,18 @@ index 1d3cf72..a83920d 100644
 +        hmac_secret TEXT,
 +        ed_private_enc TEXT,
 +        ed_public_pem TEXT,
-+        product_code TEXT DEFAULT ''
++        product_code TEXT DEFAULT '',
++        color_value INTEGER
        )''');
      await db.execute('''
        CREATE TABLE clients(
-@@ -76,6 +79,12 @@ class DatabaseService {
+@@ -76,6 +80,15 @@ class DatabaseService {
        try { await db.execute("ALTER TABLE systems ADD COLUMN hmac_secret TEXT"); } catch (_) {}
        // private_key_b64 بقى اختياري للأنظمة الجديدة
      }
++    if (oldVersion < 6) {
++      try { await db.execute("ALTER TABLE systems ADD COLUMN color_value INTEGER"); } catch (_) {}
++    }
 +    if (oldVersion < 5) {
 +      // النظام الموحّد Ed25519 (Miftah)
 +      try { await db.execute("ALTER TABLE systems ADD COLUMN ed_private_enc TEXT"); } catch (_) {}
@@ -895,7 +1612,7 @@ index 1d3cf72..a83920d 100644
    }
  
    // ── Systems ──────────────────────────────────────────────────
-@@ -85,8 +94,20 @@ class DatabaseService {
+@@ -85,8 +98,20 @@ class DatabaseService {
    static Future<void> updateSystem(SystemModel s) async =>
      (await database).update('systems', s.toMap(), where: 'id=?', whereArgs: [s.id]);
  
@@ -1737,8 +2454,32 @@ index 0000000..a6ef92d
 +    }
 +  }
 +}
+diff --git a/lib/theme/app_theme.dart b/lib/theme/app_theme.dart
+index 513a203..708cf43 100644
+--- a/lib/theme/app_theme.dart
++++ b/lib/theme/app_theme.dart
+@@ -29,8 +29,11 @@ class AppColors {
+ }
+ 
+ class AppTheme {
++  static const String fontFamily = 'ElMessiri';
++
+   static ThemeData dark() => ThemeData(
+     useMaterial3: true,
++    fontFamily: fontFamily,
+     brightness: Brightness.dark,
+     scaffoldBackgroundColor: AppColors.darkBg,
+     colorScheme: const ColorScheme.dark(
+@@ -107,6 +110,7 @@ class AppTheme {
+ 
+   static ThemeData light() => ThemeData(
+     useMaterial3: true,
++    fontFamily: fontFamily,
+     brightness: Brightness.light,
+     scaffoldBackgroundColor: AppColors.lightBg,
+     colorScheme: const ColorScheme.light(
 diff --git a/pubspec.yaml b/pubspec.yaml
-index 340f3b3..bdef1cf 100644
+index 340f3b3..0967374 100644
 --- a/pubspec.yaml
 +++ b/pubspec.yaml
 @@ -14,6 +14,7 @@ dependencies:
@@ -1749,6 +2490,76 @@ index 340f3b3..bdef1cf 100644
    file_picker: ^8.0.0+1
    share_plus: ^9.0.0
    intl: ^0.19.0
+@@ -43,3 +44,12 @@ flutter:
+   uses-material-design: true
+   assets:
+     - icon.png
++  fonts:
++    - family: ElMessiri
++      fonts:
++        - asset: assets/fonts/ElMessiri-Variable.ttf
++          weight: 400
++        - asset: assets/fonts/ElMessiri-Variable.ttf
++          weight: 600
++        - asset: assets/fonts/ElMessiri-Variable.ttf
++          weight: 700
+diff --git a/test/app_lock_test.dart b/test/app_lock_test.dart
+new file mode 100644
+index 0000000..6939d02
+--- /dev/null
++++ b/test/app_lock_test.dart
+@@ -0,0 +1,51 @@
++import 'package:flutter_test/flutter_test.dart';
++import 'package:shared_preferences/shared_preferences.dart';
++import 'package:vendor_dashboard/services/app_lock.dart';
++
++void main() {
++  TestWidgetsFlutterBinding.ensureInitialized();
++
++  setUp(() {
++    SharedPreferences.setMockInitialValues({});
++  });
++
++  test('lock starts disabled', () async {
++    expect(await AppLock.isEnabled(), isFalse);
++  });
++
++  test('enabling the lock stores a hash, never the password', () async {
++    await AppLock.enable('secret-1234');
++    expect(await AppLock.isEnabled(), isTrue);
++    final prefs = await SharedPreferences.getInstance();
++    final stored = prefs.getString('lock_hash')!;
++    expect(stored.contains('secret-1234'), isFalse);
++    expect(prefs.getString('lock_salt'), isNotNull);
++  });
++
++  test('the right password unlocks and a wrong one does not', () async {
++    await AppLock.enable('secret-1234');
++    expect(await AppLock.verify('secret-1234'), isTrue);
++    expect(await AppLock.verify('secret-1235'), isFalse);
++    expect(await AppLock.verify(''), isFalse);
++  });
++
++  test('two installs with the same password get different hashes', () async {
++    await AppLock.enable('same-password');
++    final first = (await SharedPreferences.getInstance()).getString('lock_hash');
++    SharedPreferences.setMockInitialValues({});
++    await AppLock.enable('same-password');
++    final second = (await SharedPreferences.getInstance()).getString('lock_hash');
++    expect(first, isNot(equals(second)));
++  });
++
++  test('disabling removes the stored secret', () async {
++    await AppLock.enable('secret-1234');
++    await AppLock.disable();
++    expect(await AppLock.isEnabled(), isFalse);
++    expect(await AppLock.verify('secret-1234'), isFalse);
++  });
++
++  test('idle timeout is ten minutes', () {
++    expect(AppLock.idleTimeout, const Duration(minutes: 10));
++  });
++}
 diff --git a/test/license_duration_test.dart b/test/license_duration_test.dart
 new file mode 100644
 index 0000000..89c11e8
@@ -2096,5 +2907,41 @@ index 0000000..c130b56
 +    final file = await Updater.download(manifest, dir,
 +      fetchBytes: (_) async => Uint8List.fromList(bytes));
 +    expect(await file.readAsBytes(), bytes);
++  });
++}
+diff --git a/test/widget_test.dart b/test/widget_test.dart
+new file mode 100644
+index 0000000..ec0ed06
+--- /dev/null
++++ b/test/widget_test.dart
+@@ -0,0 +1,30 @@
++// This is a basic Flutter widget test.
++//
++// To perform an interaction with a widget in your test, use the WidgetTester
++// utility in the flutter_test package. For example, you can send tap and scroll
++// gestures. You can also use WidgetTester to find child widgets in the widget
++// tree, read text, and verify that the values of widget properties are correct.
++
++import 'package:flutter/material.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++import 'package:vendor_dashboard/main.dart';
++
++void main() {
++  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
++    // Build our app and trigger a frame.
++    await tester.pumpWidget(const MyApp());
++
++    // Verify that our counter starts at 0.
++    expect(find.text('0'), findsOneWidget);
++    expect(find.text('1'), findsNothing);
++
++    // Tap the '+' icon and trigger a frame.
++    await tester.tap(find.byIcon(Icons.add));
++    await tester.pump();
++
++    // Verify that our counter has incremented.
++    expect(find.text('0'), findsNothing);
++    expect(find.text('1'), findsOneWidget);
 +  });
 +}
