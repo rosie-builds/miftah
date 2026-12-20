@@ -247,14 +247,16 @@ new file mode 100644
 index 0000000..37a6eee
 Binary files /dev/null and b/assets/fonts/ElMessiri-Variable.ttf differ
 diff --git a/lib/main.dart b/lib/main.dart
-index f401122..2b61bbe 100644
+index f401122..520c75c 100644
 --- a/lib/main.dart
 +++ b/lib/main.dart
-@@ -3,18 +3,22 @@ import 'package:shared_preferences/shared_preferences.dart';
+@@ -3,18 +3,29 @@ import 'package:shared_preferences/shared_preferences.dart';
  import 'screens/main_shell.dart';
  import 'theme/app_theme.dart';
  import 'services/notification_service.dart';
 +import 'services/app_lock.dart';
++import 'services/database_service.dart';
++import 'services/key_vault.dart';
 +import 'screens/lock_gate.dart';
  
  void main() async {
@@ -262,6 +264,11 @@ index f401122..2b61bbe 100644
    final prefs  = await SharedPreferences.getInstance();
    final isDark = prefs.getBool('dark_mode') ?? true;
 +  final locked = await AppLock.isEnabled();
++  // ترقية أي مفاتيح ECDSA قديمة مخزّنة base64 إلى النسخة المشفّرة
++  try {
++    final db = await DatabaseService.database;
++    await KeyVault.upgradePlaintextKeys(db);
++  } catch (_) {}
    await NotificationService.init();
 -  runApp(VendorApp(initialDark: isDark));
 +  runApp(VendorApp(initialDark: isDark, locked: locked));
@@ -275,7 +282,7 @@ index f401122..2b61bbe 100644
    @override State<VendorApp> createState() => _VendorAppState();
  }
  
-@@ -36,6 +40,9 @@ class _VendorAppState extends State<VendorApp> {
+@@ -36,6 +47,9 @@ class _VendorAppState extends State<VendorApp> {
      theme:     AppTheme.light(),
      darkTheme: AppTheme.dark(),
      themeMode: _isDark ? ThemeMode.dark : ThemeMode.light,
@@ -457,20 +464,21 @@ index 131b17e..1336b25 100644
        appBar: AppBar(
          title: Text(widget.existing == null ? 'إضافة عميل جديد' : 'تعديل العميل'),
 diff --git a/lib/screens/clients/client_screen.dart b/lib/screens/clients/client_screen.dart
-index 2fa24d7..8016e56 100644
+index 2fa24d7..a8bea91 100644
 --- a/lib/screens/clients/client_screen.dart
 +++ b/lib/screens/clients/client_screen.dart
-@@ -7,6 +7,9 @@ import 'package:url_launcher/url_launcher.dart';
+@@ -7,6 +7,10 @@ import 'package:url_launcher/url_launcher.dart';
  import '../../models/models.dart';
  import '../../services/database_service.dart';
  import '../../services/license_service.dart';
 +import '../../services/miftah_service.dart';
 +import '../../services/license_duration.dart';
 +import '../../services/build_config.dart';
++import '../../services/key_vault.dart';
  import '../../theme/app_theme.dart';
  import '../../widgets/widgets.dart';
  import 'add_client_screen.dart';
-@@ -38,14 +41,71 @@ class _ClientScreenState extends State<ClientScreen> {
+@@ -38,14 +42,71 @@ class _ClientScreenState extends State<ClientScreen> {
    }
  
    Future<void> _generateKey() async {
@@ -545,7 +553,16 @@ index 2fa24d7..8016e56 100644
          // ── النظام الجديد: HMAC ──────────────────────────────
          final secret = widget.system.hmacSecret ?? '';
          if (secret.isEmpty) {
-@@ -117,6 +177,32 @@ class _ClientScreenState extends State<ClientScreen> {
+@@ -65,7 +126,7 @@ class _ClientScreenState extends State<ClientScreen> {
+       } else {
+         // ── النظام القديم: ECDSA ─────────────────────────────
+         key = LicenseService.generateKey(
+-          privateKeyPem: utf8.decode(base64.decode(widget.system.privateKeyBase64)),
++          privateKeyPem: await KeyVault.decryptPem(widget.system.privateKeyBase64),
+           hwid:          _client.hwid,
+           days:          days,
+         );
+@@ -117,6 +178,32 @@ class _ClientScreenState extends State<ClientScreen> {
      setState(() => _loading = false);
    }
  
@@ -1080,10 +1097,10 @@ index fdaae7b..0e76142 100644
    }
  }
 diff --git a/lib/screens/systems/add_system_screen.dart b/lib/screens/systems/add_system_screen.dart
-index 11e2fed..692f2c3 100644
+index 11e2fed..98c5cfe 100644
 --- a/lib/screens/systems/add_system_screen.dart
 +++ b/lib/screens/systems/add_system_screen.dart
-@@ -1,10 +1,13 @@
+@@ -1,10 +1,14 @@
  import 'dart:ui' as ui;
  import 'dart:convert';
  import 'package:flutter/material.dart';
@@ -1094,10 +1111,11 @@ index 11e2fed..692f2c3 100644
  import '../../services/license_service.dart';
 +import '../../services/miftah_service.dart';
 +import '../../services/build_config.dart';
++import '../../services/key_vault.dart';
  import '../../theme/app_theme.dart';
  import '../../widgets/widgets.dart';
  
-@@ -22,12 +25,22 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -22,12 +26,23 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
    final _secretCtrl   = TextEditingController();
    bool  _saving       = false;
  
@@ -1117,13 +1135,16 @@ index 11e2fed..692f2c3 100644
 +  String? _edPublicPem;    // المفتاح العام اللي بيتحط جوه البرنامج
 +  bool    _edBusy = false;
 +  int?    _colorValue;
++  bool    _advanced = false;
 +
    // قائمة النسخ
    final List<_VersionEntry> _versions = [];
  
-@@ -42,6 +55,10 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -41,7 +56,12 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+       _publicKeyPem     = s.publicKeyPem;
        _keyFileName      = 'مفتاح محمّل';
        _licenseType      = s.licenseType;
++      _advanced         = s.licenseType != LicenseType.ed25519;
        _secretCtrl.text  = s.hmacSecret ?? '';
 +      _productCodeCtrl.text = s.productCode;
 +      _colorValue       = s.colorValue;
@@ -1132,7 +1153,24 @@ index 11e2fed..692f2c3 100644
        for (final v in s.versions) {
          _versions.add(_VersionEntry(
            nameCtrl: TextEditingController(text: v.name),
-@@ -71,6 +88,67 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -61,16 +81,79 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+     if (r == null || r.files.single.bytes == null) return;
+     final bytes = r.files.single.bytes!;
+     final pem   = utf8.decode(bytes);
++    // المفتاح الخاص بيتخزن مشفّر بمفتاح الجهاز — مش base64 صريح.
++    final existingKey = widget.existing?.privateKeyBase64;
++    final encrypted = pem.contains('PUBLIC KEY')
++        ? existingKey
++        : await KeyVault.encryptPem(pem);
+     setState(() {
+-      _privateKeyB64 = base64.encode(bytes);
++      _privateKeyB64 = encrypted ?? '';
+       _keyFileName   = r.files.single.name;
+-      if (pem.contains('PUBLIC KEY')) {
+-        _publicKeyPem  = pem;
+-        _privateKeyB64 = widget.existing?.privateKeyBase64;
+-      }
++      if (pem.contains('PUBLIC KEY')) _publicKeyPem = pem;
      });
    }
  
@@ -1200,7 +1238,7 @@ index 11e2fed..692f2c3 100644
    Future<void> _save() async {
      if (!_formKey.currentState!.validate()) return;
  
-@@ -87,6 +165,20 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -87,6 +170,20 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
          backgroundColor: AppColors.errorRed));
        return;
      }
@@ -1221,7 +1259,7 @@ index 11e2fed..692f2c3 100644
  
      setState(() => _saving = true);
      try {
-@@ -109,6 +201,10 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -109,6 +206,10 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
          iconBase64:       widget.existing?.iconBase64,
          licenseType:      _licenseType,
          hmacSecret:       _licenseType == LicenseType.hmac ? _secretCtrl.text.trim() : null,
@@ -1232,7 +1270,7 @@ index 11e2fed..692f2c3 100644
        );
        if (widget.existing == null) {
          await DatabaseService.insertSystem(system);
-@@ -125,6 +221,18 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -125,6 +226,18 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
  
    @override
    Widget build(BuildContext context) {
@@ -1251,7 +1289,7 @@ index 11e2fed..692f2c3 100644
      return Scaffold(
        appBar: AppBar(
          title: Text(widget.existing == null ? 'إضافة نظام جديد' : 'تعديل النظام'),
-@@ -142,6 +250,33 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -142,6 +255,33 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
              ),
              const SizedBox(height: 16),
  
@@ -1285,35 +1323,72 @@ index 11e2fed..692f2c3 100644
              // ── نوع نظام الترخيص ─────────────────────────────
              const Text('نوع نظام الترخيص',
                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-@@ -149,14 +284,24 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -149,24 +289,49 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
              Row(children: [
                Expanded(
                  child: _TypeChip(
 -                  label: '🔑 HMAC (جديد)',
 -                  subtitle: 'للأنظمة الجديدة\nبدون ملف مفتاح',
+-                  selected: _licenseType == LicenseType.hmac,
+-                  color: const Color(0xFF0F6B5C),
+-                  onTap: () => setState(() => _licenseType = LicenseType.hmac),
+-                ),
+-              ),
+-              const SizedBox(width: 10),
+-              Expanded(
+-                child: _TypeChip(
+-                  label: '🔐 ECDSA (قديم)',
+-                  subtitle: 'للعيادة والأنظمة\nالقديمة',
+-                  selected: _licenseType == LicenseType.ecdsa,
+-                  color: AppColors.primaryBlue,
+-                  onTap: () => setState(() => _licenseType = LicenseType.ecdsa),
 +                  label: '🔏 Ed25519 (موحّد)',
 +                  subtitle: 'الأنظمة الجديدة\nتوقيع قوي',
 +                  selected: _licenseType == LicenseType.ed25519,
 +                  color: const Color(0xFF7B5BFF),
 +                  onTap: () => setState(() => _licenseType = LicenseType.ed25519),
-+                ),
-+              ),
-+              const SizedBox(width: 8),
-+              Expanded(
-+                child: _TypeChip(
-+                  label: '🔑 HMAC (قديم)',
-+                  subtitle: 'ضعيف — للباك أب\nبس',
-                   selected: _licenseType == LicenseType.hmac,
-                   color: const Color(0xFF0F6B5C),
-                   onTap: () => setState(() => _licenseType = LicenseType.hmac),
                  ),
                ),
--              const SizedBox(width: 10),
-+              const SizedBox(width: 8),
-               Expanded(
-                 child: _TypeChip(
-                   label: '🔐 ECDSA (قديم)',
-@@ -196,6 +341,98 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+             ]),
++            const SizedBox(height: 6),
++            Align(
++              alignment: AlignmentDirectional.centerStart,
++              child: TextButton.icon(
++                icon: Icon(_advanced ? Icons.expand_less : Icons.expand_more, size: 18),
++                label: Text(_advanced
++                    ? 'إخفاء الأنواع القديمة'
++                    : 'متقدم — الأنواع القديمة (ECDSA / HMAC)'),
++                onPressed: () => setState(() => _advanced = !_advanced),
++              ),
++            ),
++            if (_advanced) ...[
++              const SizedBox(height: 4),
++              Row(children: [
++                Expanded(
++                  child: _TypeChip(
++                    label: '🔑 HMAC (قديم)',
++                    subtitle: 'ضعيف — للباك أب\nبس',
++                    selected: _licenseType == LicenseType.hmac,
++                    color: const Color(0xFF0F6B5C),
++                    onTap: () => setState(() => _licenseType = LicenseType.hmac),
++                  ),
++                ),
++                const SizedBox(width: 8),
++                Expanded(
++                  child: _TypeChip(
++                    label: '🔐 ECDSA (قديم)',
++                    subtitle: 'للعيادة والأنظمة\nالقديمة',
++                    selected: _licenseType == LicenseType.ecdsa,
++                    color: AppColors.primaryBlue,
++                    onTap: () => setState(() => _licenseType = LicenseType.ecdsa),
++                  ),
++                ),
++              ]),
++            ],
+             const SizedBox(height: 16),
+ 
+             // ── HMAC Secret ──────────────────────────────────
+@@ -196,6 +361,98 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
                const SizedBox(height: 20),
              ],
  
@@ -1413,10 +1488,18 @@ index 11e2fed..692f2c3 100644
              Row(children: [
                const Text('نسخ الإصدار',
 diff --git a/lib/screens/systems/system_detail_screen.dart b/lib/screens/systems/system_detail_screen.dart
-index 3af46bb..b870854 100644
+index 3af46bb..a389dd9 100644
 --- a/lib/screens/systems/system_detail_screen.dart
 +++ b/lib/screens/systems/system_detail_screen.dart
-@@ -50,6 +50,38 @@ class _SystemDetailScreenState extends State<SystemDetailScreen>
+@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
+ import 'package:url_launcher/url_launcher.dart';
+ import '../../models/models.dart';
+ import '../../services/database_service.dart';
++import '../../services/key_vault.dart';
+ import '../../services/license_service.dart';
+ import '../../theme/app_theme.dart';
+ import '../../widgets/widgets.dart';
+@@ -50,6 +51,38 @@ class _SystemDetailScreenState extends State<SystemDetailScreen>
        appBar: AppBar(
          title: Text(_sys.name),
          actions: [
@@ -1455,6 +1538,15 @@ index 3af46bb..b870854 100644
            IconButton(icon: const Icon(Icons.edit_outlined),
              onPressed: () async {
                await Navigator.push(context,
+@@ -373,7 +406,7 @@ class _TrialTabState extends State<_TrialTab> {
+         );
+       } else {
+         if (widget.sys.privateKeyBase64.isEmpty) throw Exception('لا يوجد مفتاح ECDSA');
+-        final pem = utf8.decode(base64.decode(widget.sys.privateKeyBase64));
++        final pem = await KeyVault.decryptPem(widget.sys.privateKeyBase64);
+         key = LicenseService.generateEcdsaKey(
+           privateKeyPem: pem, hwid: _hwidCtrl.text.trim(), days: days);
+       }
 diff --git a/lib/services/app_lock.dart b/lib/services/app_lock.dart
 new file mode 100644
 index 0000000..edf7097
@@ -1634,6 +1726,95 @@ index 1d3cf72..97ea5ea 100644
      await db.delete('systems',  where: 'id=?', whereArgs: [id]);
      await db.delete('clients',  where: 'system_id=?', whereArgs: [id]);
    }
+diff --git a/lib/services/key_vault.dart b/lib/services/key_vault.dart
+new file mode 100644
+index 0000000..2de885f
+--- /dev/null
++++ b/lib/services/key_vault.dart
+@@ -0,0 +1,83 @@
++import 'dart:convert';
++import 'dart:math';
++import 'dart:typed_data';
++
++import 'package:cryptography/cryptography.dart';
++import 'package:shared_preferences/shared_preferences.dart';
++
++/// خزنة محلية لمفاتيح الأنظمة القديمة (ECDSA).
++///
++/// المفتاح الخاص بيتشفّر AES-GCM بمفتاح جهاز عشوائي (32 بايت) بيتولد مرة
++/// واحدة وبيتخزن في SharedPreferences. يعني نسخة قاعدة البيانات لوحدها مش
++/// كفاية لاستخراج المفتاح الخاص — لازم الجهاز نفسه.
++class KeyVault {
++  static const String _keyPref = 'vault_device_key';
++  static const String prefix = 'MFKV1';
++
++  static Future<SecretKey> _deviceKey() async {
++    final prefs = await SharedPreferences.getInstance();
++    var stored = prefs.getString(_keyPref);
++    if (stored == null) {
++      final random = Random.secure();
++      final bytes = List<int>.generate(32, (_) => random.nextInt(256));
++      stored = base64.encode(bytes);
++      await prefs.setString(_keyPref, stored);
++    }
++    return SecretKey(base64.decode(stored));
++  }
++
++  static bool isEncrypted(String value) => value.startsWith('$prefix:');
++
++  /// بيشفّر PEM المفتاح الخاص ويرجّع نص آمن للتخزين.
++  static Future<String> encryptPem(String pem) async {
++    final algorithm = AesGcm.with256bits();
++    final key = await _deviceKey();
++    final nonce = algorithm.newNonce();
++    final box = await algorithm.encrypt(utf8.encode(pem), secretKey: key, nonce: nonce);
++    return [
++      prefix,
++      base64.encode(nonce),
++      base64.encode(box.cipherText),
++      base64.encode(box.mac.bytes),
++    ].join(':');
++  }
++
++  /// بيرجّع PEM الأصلي. لو القيمة قديمة (base64 عادي) بيرجّعها زي ما هي
++  /// عشان الأنظمة القديمة تفضل شغالة.
++  static Future<String> decryptPem(String stored) async {
++    if (!isEncrypted(stored)) {
++      return utf8.decode(base64.decode(stored));
++    }
++    final parts = stored.split(':');
++    if (parts.length != 4) throw const FormatException('صيغة المفتاح المشفّر غير معروفة');
++    final algorithm = AesGcm.with256bits();
++    final key = await _deviceKey();
++    final clear = await algorithm.decrypt(
++      SecretBox(base64.decode(parts[2]),
++          nonce: base64.decode(parts[1]), mac: Mac(base64.decode(parts[3]))),
++      secretKey: key,
++    );
++    return utf8.decode(clear);
++  }
++
++  /// يرقّي أي مفاتيح قديمة مخزّنة base64 لأول ما التطبيق يفتح.
++  static Future<int> upgradePlaintextKeys(dynamic db) async {
++    var upgraded = 0;
++    final rows = await db.query('systems');
++    for (final row in rows) {
++      final stored = row['private_key_b64'] as String? ?? '';
++      if (stored.isEmpty || isEncrypted(stored)) continue;
++      try {
++        final pem = utf8.decode(base64.decode(stored));
++        if (!pem.contains('PRIVATE KEY')) continue;
++        final enc = await encryptPem(pem);
++        await db.update('systems', {'private_key_b64': enc},
++            where: 'id=?', whereArgs: [row['id']]);
++        upgraded++;
++      } catch (_) {
++        // مفتاح تالف — بنسيبه زي ما هو بدل ما نضيّع بيانات
++      }
++    }
++    return upgraded;
++  }
++}
 diff --git a/lib/services/license_duration.dart b/lib/services/license_duration.dart
 new file mode 100644
 index 0000000..e79c3ba
@@ -2907,41 +3088,5 @@ index 0000000..c130b56
 +    final file = await Updater.download(manifest, dir,
 +      fetchBytes: (_) async => Uint8List.fromList(bytes));
 +    expect(await file.readAsBytes(), bytes);
-+  });
-+}
-diff --git a/test/widget_test.dart b/test/widget_test.dart
-new file mode 100644
-index 0000000..ec0ed06
---- /dev/null
-+++ b/test/widget_test.dart
-@@ -0,0 +1,30 @@
-+// This is a basic Flutter widget test.
-+//
-+// To perform an interaction with a widget in your test, use the WidgetTester
-+// utility in the flutter_test package. For example, you can send tap and scroll
-+// gestures. You can also use WidgetTester to find child widgets in the widget
-+// tree, read text, and verify that the values of widget properties are correct.
-+
-+import 'package:flutter/material.dart';
-+import 'package:flutter_test/flutter_test.dart';
-+
-+import 'package:vendor_dashboard/main.dart';
-+
-+void main() {
-+  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-+    // Build our app and trigger a frame.
-+    await tester.pumpWidget(const MyApp());
-+
-+    // Verify that our counter starts at 0.
-+    expect(find.text('0'), findsOneWidget);
-+    expect(find.text('1'), findsNothing);
-+
-+    // Tap the '+' icon and trigger a frame.
-+    await tester.tap(find.byIcon(Icons.add));
-+    await tester.pump();
-+
-+    // Verify that our counter has incremented.
-+    expect(find.text('0'), findsNothing);
-+    expect(find.text('1'), findsOneWidget);
 +  });
 +}
