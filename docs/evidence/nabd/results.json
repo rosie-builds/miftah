@@ -1,5 +1,5 @@
 {
-  "ranAt": "2026-12-20T14:16:14.589Z",
+  "ranAt": "2026-12-20T17:28:55.727Z",
   "hwid": "CKYP-XEAG-C8Z5-XG3D",
   "results": [
     {
@@ -36,11 +36,11 @@
       "scenario": "expired",
       "expected": "ERR_EXPIRED",
       "actual": "ERR_EXPIRED",
-      "message": "انتهى الاشتراك في 2026-11-15. جدّد الاشتراك عشان تكمل.",
+      "message": "انتهى الاشتراك في 2026-11-15. للتجديد يرجى التوجه للمطور",
       "hwid": "CKYP-XEAG-C8Z5-XG3D",
       "ui": {
         "title": "النسخة غير مفعّلة",
-        "text": "انتهى الاشتراك في 2026-11-15. جدّد الاشتراك عشان تكمل.",
+        "text": "انتهى الاشتراك في 2026-11-15. للتجديد يرجى التوجه للمطور",
         "hwid": "CKYP-XEAG-C8Z5-XG3D"
       },
       "passed": true
@@ -110,7 +110,16 @@
       "scenario": "expiring_soon",
       "expected": "OK_WARN_EXPIRING",
       "actual": "OK_WARN_EXPIRING",
-      "message": "الاشتراك قرب ينتهي — باقي 9 يوم",
+      "message": "الاشتراك هينتهي بعد 3 يوم. للتجديد يرجى التوجه للمطور",
+      "hwid": "CKYP-XEAG-C8Z5-XG3D",
+      "mainWindowOpen": true,
+      "passed": true
+    },
+    {
+      "scenario": "grace_day",
+      "expected": "OK_GRACE",
+      "actual": "OK_GRACE",
+      "message": "انتهى الاشتراك. عندك يوم سماح واحد بس. للتجديد يرجى التوجه للمطور",
       "hwid": "CKYP-XEAG-C8Z5-XG3D",
       "mainWindowOpen": true,
       "passed": true

@@ -18,7 +18,8 @@ use serde::Deserialize;
 
 pub const KEY_PREFIX: &str = "MFT1";
 pub const DEFAULT_CLOCK_TOLERANCE: i64 = 6 * 3600;
-pub const DEFAULT_WARN_DAYS: i64 = 14;
+pub const DEFAULT_WARN_DAYS: i64 = 4;        // notice every day for the last 4 days
+pub const DEFAULT_GRACE_SECONDS: i64 = 86400; // one day of grace after expiry
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LicenseError {
@@ -87,6 +88,7 @@ pub struct License {
     pub payload: Payload,
     pub code: &'static str,
     pub days_left: Option<i64>,
+    pub grace_left_seconds: Option<i64>,
 }
 
 impl License {
@@ -111,6 +113,7 @@ pub struct VerifyOptions<'a> {
     pub now: i64,
     pub clock_tolerance: i64,
     pub warn_days: i64,
+    pub grace_seconds: i64,
 }
 
 impl<'a> VerifyOptions<'a> {
@@ -122,6 +125,7 @@ impl<'a> VerifyOptions<'a> {
             now,
             clock_tolerance: DEFAULT_CLOCK_TOLERANCE,
             warn_days: DEFAULT_WARN_DAYS,
+            grace_seconds: DEFAULT_GRACE_SECONDS,
         }
     }
 }
@@ -197,8 +201,19 @@ pub fn verify_key(key: &str, options: &VerifyOptions) -> Result<License, License
         return Err(LicenseError::NotYetValid);
     }
 
-    if payload.exp > 0 && options.now > payload.exp {
+    if payload.exp > 0 && options.now > payload.exp + options.grace_seconds {
         return Err(LicenseError::Expired(payload.exp));
+    }
+
+    if payload.exp > 0 && options.now > payload.exp {
+        // Inside the one-day grace window: the app still opens, with a clear notice.
+        let grace_left = payload.exp + options.grace_seconds - options.now;
+        return Ok(License {
+            payload,
+            code: "OK_GRACE",
+            days_left: Some(0),
+            grace_left_seconds: Some(grace_left),
+        });
     }
 
     let days_left = if payload.exp > 0 {
@@ -212,7 +227,7 @@ pub fn verify_key(key: &str, options: &VerifyOptions) -> Result<License, License
         _ => "OK",
     };
 
-    Ok(License { payload, code, days_left })
+    Ok(License { payload, code, days_left, grace_left_seconds: None })
 }
 
 /// yyyy-mm-dd from a unix timestamp (UTC), without a date library.

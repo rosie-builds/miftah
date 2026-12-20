@@ -60,9 +60,16 @@ write('valid', valid, { client: 'عيادة النور', licenseId: 'NB-2026-000
 
 const expiring = issueLicense({
   privateKey, product: 'nabd-clinic', client: 'عيادة النور', hwid,
-  days: 9, edition: 'pro', licenseId: 'NB-2026-0002', iat: now,
+  days: 3, edition: 'pro', licenseId: 'NB-2026-0002', iat: now,
 });
-write('expiring', expiring, { client: 'عيادة النور', licenseId: 'NB-2026-0002', note: 'باقي ٩ أيام — تحذير التجديد' });
+write('expiring', expiring, { client: 'عيادة النور', licenseId: 'NB-2026-0002', note: 'باقي ٣ أيام — إشعار التجديد اليومي' });
+
+// منتهي من ساعة: داخل يوم السماح — البرنامج بيفتح مع إشعار
+const grace = issueLicense({
+  privateKey, product: 'nabd-clinic', client: 'عيادة النور', hwid,
+  days: 30, edition: 'pro', licenseId: 'NB-2026-0004', iat: now - 30 * 86400 - 3600,
+});
+write('grace', grace, { client: 'عيادة النور', licenseId: 'NB-2026-0004', note: 'انتهى من ساعة — يوم السماح' });
 
 const expired = issueLicense({
   privateKey, product: 'nabd-clinic', client: 'عيادة النور', hwid,

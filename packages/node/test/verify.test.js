@@ -50,18 +50,37 @@ test('key still works after being pasted with spaces and newlines', () => {
 
 test('expired key is rejected with the expiry date', () => {
   const key = issue({ days: 30 }).key;
-  const result = check(key, { now: NOW + 31 * 86400 });
+  const result = check(key, { now: NOW + 32 * 86400 });
   assert.equal(result.ok, false);
   assert.equal(result.code, 'ERR_EXPIRED');
   assert.match(result.message, /انتهى الاشتراك/);
 });
 
-test('key expiring within the warning window still opens, with a warning', () => {
-  const key = issue({ days: 10 }).key;
+test('key expiring within the notice window still opens, with a warning', () => {
+  const key = issue({ days: 3 }).key;
   const result = check(key);
   assert.equal(result.ok, true);
   assert.equal(result.code, 'OK_WARN_EXPIRING');
-  assert.equal(result.daysLeft, 10);
+  assert.equal(result.daysLeft, 3);
+  assert.match(result.message, /للتجديد يرجى التوجه للمطور/);
+});
+
+test('one day of grace after expiry: still opens, says it expired', () => {
+  const key = issue({ days: 30 }).key;
+  const result = check(key, { now: NOW + 30 * 86400 + 3600 }); // ساعة بعد الانتهاء
+  assert.equal(result.ok, true);
+  assert.equal(result.code, 'OK_GRACE');
+  assert.equal(result.daysLeft, 0);
+  assert.ok(result.graceLeftSeconds > 0 && result.graceLeftSeconds <= 86400);
+  assert.match(result.message, /يوم سماح/);
+});
+
+test('grace ends after one day: the app locks', () => {
+  const key = issue({ days: 30 }).key;
+  const result = check(key, { now: NOW + 30 * 86400 + 86400 + 60 });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'ERR_EXPIRED');
+  assert.match(result.message, /للتجديد يرجى التوجه للمطور/);
 });
 
 test('tampered payload is rejected (client name edited)', () => {

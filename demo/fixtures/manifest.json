@@ -1,6 +1,6 @@
 {
   "hwid": "CKYP-XEAG-C8Z5-XG3D",
-  "generatedAt": "2026-12-20T14:14:56.000Z",
+  "generatedAt": "2026-12-20T17:28:02.000Z",
   "fixtures": [
     {
       "file": "valid.mft",
@@ -8,7 +8,7 @@
       "client": "عيادة النور",
       "hwid": "CKYP-XEAG-C8Z5-XG3D",
       "licenseId": "NB-2026-0001",
-      "expiresAt": "2027-12-20T14:14:56.000Z",
+      "expiresAt": "2027-12-20T17:28:02.000Z",
       "scenario": "valid",
       "note": "ساري سنة — الحالة الطبيعية"
     },
@@ -18,9 +18,19 @@
       "client": "عيادة النور",
       "hwid": "CKYP-XEAG-C8Z5-XG3D",
       "licenseId": "NB-2026-0002",
-      "expiresAt": "2026-12-29T14:14:56.000Z",
+      "expiresAt": "2026-12-23T17:28:02.000Z",
       "scenario": "expiring",
-      "note": "باقي ٩ أيام — تحذير التجديد"
+      "note": "باقي ٣ أيام — إشعار التجديد اليومي"
+    },
+    {
+      "file": "grace.mft",
+      "product": "nabd-clinic",
+      "client": "عيادة النور",
+      "hwid": "CKYP-XEAG-C8Z5-XG3D",
+      "licenseId": "NB-2026-0004",
+      "expiresAt": "2026-12-20T16:28:02.000Z",
+      "scenario": "grace",
+      "note": "انتهى من ساعة — يوم السماح"
     },
     {
       "file": "expired.mft",
@@ -28,7 +38,7 @@
       "client": "عيادة النور",
       "hwid": "CKYP-XEAG-C8Z5-XG3D",
       "licenseId": "NB-2025-0009",
-      "expiresAt": "2026-11-15T14:14:56.000Z",
+      "expiresAt": "2026-11-15T17:28:02.000Z",
       "scenario": "expired",
       "note": "انتهى من 35 يوم"
     },
@@ -38,7 +48,7 @@
       "client": "عيادة تانية",
       "hwid": "AAAA-BBBB-CCCC-DDDD",
       "licenseId": "NB-2026-0003",
-      "expiresAt": "2027-12-20T14:14:56.000Z",
+      "expiresAt": "2027-12-20T17:28:02.000Z",
       "scenario": "other-machine",
       "note": "مفتاح متسجل على جهاز تاني"
     },
@@ -53,7 +63,7 @@
       "client": "عيادة النور",
       "hwid": "CKYP-XEAG-C8Z5-XG3D",
       "licenseId": "SF-2026-0001",
-      "expiresAt": "2027-12-20T14:14:56.000Z",
+      "expiresAt": "2027-12-20T17:28:02.000Z",
       "scenario": "wrong-product",
       "note": "مفتاح نظام تاني (سفرة)"
     }

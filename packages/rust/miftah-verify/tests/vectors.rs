@@ -18,6 +18,7 @@ fn matches_node_vectors() {
     let hwid = data["hwid"].as_str().unwrap();
     let tolerance = data["clockTolerance"].as_i64().unwrap();
     let warn_days = data["warnDays"].as_i64().unwrap();
+    let grace = data["graceSeconds"].as_i64().unwrap();
 
     let cases = data["cases"].as_array().unwrap();
     assert!(cases.len() >= 10, "expected a useful set of vectors");
@@ -32,6 +33,7 @@ fn matches_node_vectors() {
         let mut options = VerifyOptions::new(public_key, product, hwid, now);
         options.clock_tolerance = tolerance;
         options.warn_days = warn_days;
+        options.grace_seconds = grace;
 
         let actual = match verify_key(key, &options) {
             Ok(license) => license.code.to_string(),

@@ -1,10 +1,10 @@
 {
-  "key": "MFT1.eyJ2IjoyLCJraWQiOiJtMSIsInAiOiJuYWJkLWNsaW5pYyIsImMiOiLYudmK2KfYr9ipINin2YTZhtmI2LEiLCJoIjoiQ0tZUC1YRUFHLUM4WjUtWEczRCIsImlhdCI6MTc5Nzc3NjA5NiwiZXhwIjoxNzk4NTUzNjk2LCJlZCI6InBybyIsImlkIjoiTkItMjAyNi0wMDAyIn0.F4juJLIgT7T36qE4Q0ShziFkSbWOYcVo8YRo4NtclLj0E94j7HMs663JOU-8WrtR6XxMioMIXUgWU89jQUL4Ag",
+  "key": "MFT1.eyJ2IjoyLCJraWQiOiJtMSIsInAiOiJuYWJkLWNsaW5pYyIsImMiOiLYudmK2KfYr9ipINin2YTZhtmI2LEiLCJoIjoiQ0tZUC1YRUFHLUM4WjUtWEczRCIsImlhdCI6MTc5Nzc4NzY4MiwiZXhwIjoxNzk4MDQ2ODgyLCJlZCI6InBybyIsImlkIjoiTkItMjAyNi0wMDAyIn0.dIl4DMuNTKrj_738p9XGyDcGQu3pUkHYadheDOShzGrx_Xp9m-IyYWTAeqEdX2Ob9V9UGaBG5o9lUUsM2sixDA",
   "product": "nabd-clinic",
   "client": "عيادة النور",
   "hwid": "CKYP-XEAG-C8Z5-XG3D",
   "licenseId": "NB-2026-0002",
-  "expiresAt": "2026-12-29T14:14:56.000Z",
+  "expiresAt": "2026-12-23T17:28:02.000Z",
   "scenario": "expiring",
-  "note": "باقي ٩ أيام — تحذير التجديد"
+  "note": "باقي ٣ أيام — إشعار التجديد اليومي"
 }

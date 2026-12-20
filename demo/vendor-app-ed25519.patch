@@ -186,6 +186,37 @@ index 61a70df..eeb8779 100644
      );
    }
  }
+diff --git a/lib/screens/clients/add_client_screen.dart b/lib/screens/clients/add_client_screen.dart
+index 131b17e..1336b25 100644
+--- a/lib/screens/clients/add_client_screen.dart
++++ b/lib/screens/clients/add_client_screen.dart
+@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
+ import 'package:flutter/material.dart';
+ import '../../models/models.dart';
+ import '../../services/database_service.dart';
++import '../../services/build_config.dart';
+ import '../../theme/app_theme.dart';
+ import '../../widgets/widgets.dart';
+ import '../../services/notification_service.dart';
+@@ -150,6 +151,18 @@ class _AddClientScreenState extends State<AddClientScreen> {
+ 
+   @override
+   Widget build(BuildContext context) {
++    if (BuildConfig.isCustomer) {
++      return Scaffold(
++        appBar: AppBar(title: const Text('غير متاح')),
++        body: const Center(
++          child: Padding(
++            padding: EdgeInsets.all(24),
++            child: Text('النسخة دي نسخة عميل — التفعيل والتحقق بس.',
++              textAlign: TextAlign.center, style: TextStyle(fontSize: 14)),
++          ),
++        ),
++      );
++    }
+     return Scaffold(
+       appBar: AppBar(
+         title: Text(widget.existing == null ? 'إضافة عميل جديد' : 'تعديل العميل'),
 diff --git a/lib/screens/clients/client_screen.dart b/lib/screens/clients/client_screen.dart
 index 2fa24d7..8016e56 100644
 --- a/lib/screens/clients/client_screen.dart
@@ -309,10 +340,18 @@ index 2fa24d7..8016e56 100644
      if (_client.fullPhone.isEmpty) {
        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
 diff --git a/lib/screens/home/home_screen.dart b/lib/screens/home/home_screen.dart
-index 4334e86..c10ba4c 100644
+index 4334e86..6343e19 100644
 --- a/lib/screens/home/home_screen.dart
 +++ b/lib/screens/home/home_screen.dart
-@@ -64,7 +64,19 @@ class _HomeScreenState extends State<HomeScreen> {
+@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
+ import 'package:image_picker/image_picker.dart';
+ import '../../models/models.dart';
+ import '../../services/database_service.dart';
++import '../../services/build_config.dart';
+ import '../../theme/app_theme.dart';
+ import '../../widgets/widgets.dart';
+ import '../systems/system_detail_screen.dart';
+@@ -64,7 +65,19 @@ class _HomeScreenState extends State<HomeScreen> {
            child: const Text('حذف', style: TextStyle(color: AppColors.errorRed))),
        ],
      ));
@@ -333,11 +372,167 @@ index 4334e86..c10ba4c 100644
    }
  
    @override
+@@ -121,15 +134,16 @@ class _HomeScreenState extends State<HomeScreen> {
+                   const SizedBox(width: 8),
+                   const Expanded(child: Text('الأنظمة والمنتجات',
+                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
+-                  TextButton.icon(
+-                    icon: const Icon(Icons.add_rounded, size: 18),
+-                    label: const Text('إضافة'),
+-                    onPressed: () async {
+-                      await Navigator.push(context,
+-                        MaterialPageRoute(builder: (_) => const AddSystemScreen()));
+-                      _load();
+-                    },
+-                  ),
++                  if (BuildConfig.isVendor)
++                    TextButton.icon(
++                      icon: const Icon(Icons.add_rounded, size: 18),
++                      label: const Text('إضافة'),
++                      onPressed: () async {
++                        await Navigator.push(context,
++                          MaterialPageRoute(builder: (_) => const AddSystemScreen()));
++                        _load();
++                      },
++                    ),
+                 ]),
+                 const SizedBox(height: 8),
+ 
+diff --git a/lib/screens/settings/settings_screen.dart b/lib/screens/settings/settings_screen.dart
+index fdaae7b..4702687 100644
+--- a/lib/screens/settings/settings_screen.dart
++++ b/lib/screens/settings/settings_screen.dart
+@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
+ import 'package:shared_preferences/shared_preferences.dart';
+ import '../../theme/app_theme.dart';
+ import '../../services/notification_service.dart';
++import '../../services/build_config.dart';
++import '../../services/updater.dart';
++import '../../services/miftah_service.dart';
+ 
+ class SettingsScreen extends StatefulWidget {
+   final VoidCallback onToggleTheme;
+@@ -19,6 +22,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
+     _checkPermission();
+   }
+ 
++  Future<void> _checkForUpdates() async {
++    if (BuildConfig.updateManifestUrl.isEmpty || BuildConfig.updatePublicKeyPem.isEmpty) {
++      _showUpdateDialog('التحديث مش متظبط', 'البيلد ده مش متظبط بسيرفر تحديثات. '
++          'محتاج BUILD: UPDATE_MANIFEST_URL و UPDATE_PUBLIC_KEY_PEM.');
++      return;
++    }
++    _showUpdateDialog('جاري الفحص…', 'بيدوّر على إصدار أحدث.');
++    try {
++      final publicKey = MiftahService.publicKeyFromPem(BuildConfig.updatePublicKeyPem);
++      final result = await Updater.check(
++        manifestUrl: BuildConfig.updateManifestUrl,
++        publicKeyBytes: publicKey,
++        currentVersion: BuildConfig.appVersion,
++      );
++      if (!mounted) return;
++      Navigator.of(context, rootNavigator: true).pop();
++      if (!result.ok) {
++        _showUpdateDialog('مش قادر أتحقق', result.message);
++        return;
++      }
++      if (!result.updateAvailable) {
++        _showUpdateDialog('إنت على آخر إصدار', result.message);
++        return;
++      }
++      _showUpdateDialog('فيه إصدار جديد ${result.manifest!.version}',
++          '${result.manifest!.notes}\n\nالرابط: ${result.manifest!.url}');
++    } catch (e) {
++      if (mounted) Navigator.of(context, rootNavigator: true).pop();
++      _showUpdateDialog('خطأ', '$e');
++    }
++  }
++
++  void _showUpdateDialog(String title, String body) {
++    if (!mounted) return;
++    showDialog(
++      context: context,
++      builder: (_) => AlertDialog(
++        title: Text(title, style: const TextStyle(fontSize: 16)),
++        content: Text(body, style: const TextStyle(fontSize: 13)),
++        actions: [
++          TextButton(onPressed: () => Navigator.pop(context), child: const Text('إغلاق')),
++        ],
++      ),
++    );
++  }
++
+   Future<void> _checkPermission() async {
+     final granted = await NotificationService.requestPermission();
+     if (mounted) setState(() => _notifGranted = granted);
+@@ -47,6 +96,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
+           ),
+           const SizedBox(height: 20),
+ 
++          // ── العلامة ──
++          _SectionHeader(text: 'حول'),
++          const SizedBox(height: 8),
++          _SettingsTile(
++            icon: Icons.verified_rounded,
++            iconColor: AppColors.accentBlue,
++            title: BuildConfig.brandLine,
++            subtitle: BuildConfig.isCustomer
++                ? 'نسخة عميل — تفعيل وتحقق فقط'
++                : 'نسخة المطوّر — توليد وإدارة المفاتيح',
++            trailing: const Icon(Icons.chevron_left, size: 18),
++          ),
++          const SizedBox(height: 20),
++
++          // ── التحديث ──
++          _SectionHeader(text: 'التحديث'),
++          const SizedBox(height: 8),
++          _SettingsTile(
++            icon: Icons.system_update_rounded,
++            iconColor: AppColors.purple,
++            title: 'تحديث التطبيق',
++            subtitle: 'الإصدار الحالي ${BuildConfig.appVersion} — اضغط للفحص',
++            trailing: const Icon(Icons.refresh_rounded, size: 18),
++            onTap: _checkForUpdates,
++          ),
++          const SizedBox(height: 20),
++
+           // ── الإشعارات ──
+           _SectionHeader(text: 'الإشعارات'),
+           const SizedBox(height: 8),
+@@ -150,13 +226,14 @@ class _SettingsTile extends StatelessWidget {
+   final Color iconColor;
+   final String title, subtitle;
+   final Widget? trailing;
++  final VoidCallback? onTap;
+   const _SettingsTile({required this.icon, required this.iconColor,
+-    required this.title, required this.subtitle, this.trailing});
++    required this.title, required this.subtitle, this.trailing, this.onTap});
+ 
+   @override
+   Widget build(BuildContext context) {
+     final isDark = Theme.of(context).brightness == Brightness.dark;
+-    return Container(
++    final tile = Container(
+       margin: const EdgeInsets.only(bottom: 8),
+       padding: const EdgeInsets.all(14),
+       decoration: BoxDecoration(
+@@ -183,5 +260,11 @@ class _SettingsTile extends StatelessWidget {
+         ),
+       ]),
+     );
++    if (onTap == null) return tile;
++    return InkWell(
++      borderRadius: BorderRadius.circular(14),
++      onTap: onTap,
++      child: tile,
++    );
+   }
+ }
 diff --git a/lib/screens/systems/add_system_screen.dart b/lib/screens/systems/add_system_screen.dart
-index 11e2fed..19749ea 100644
+index 11e2fed..e2c1c22 100644
 --- a/lib/screens/systems/add_system_screen.dart
 +++ b/lib/screens/systems/add_system_screen.dart
-@@ -1,10 +1,12 @@
+@@ -1,10 +1,13 @@
  import 'dart:ui' as ui;
  import 'dart:convert';
  import 'package:flutter/material.dart';
@@ -347,10 +542,11 @@ index 11e2fed..19749ea 100644
  import '../../services/database_service.dart';
  import '../../services/license_service.dart';
 +import '../../services/miftah_service.dart';
++import '../../services/build_config.dart';
  import '../../theme/app_theme.dart';
  import '../../widgets/widgets.dart';
  
-@@ -22,12 +24,21 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -22,12 +25,21 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
    final _secretCtrl   = TextEditingController();
    bool  _saving       = false;
  
@@ -373,7 +569,7 @@ index 11e2fed..19749ea 100644
    // قائمة النسخ
    final List<_VersionEntry> _versions = [];
  
-@@ -42,6 +53,9 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -42,6 +54,9 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
        _keyFileName      = 'مفتاح محمّل';
        _licenseType      = s.licenseType;
        _secretCtrl.text  = s.hmacSecret ?? '';
@@ -383,7 +579,7 @@ index 11e2fed..19749ea 100644
        for (final v in s.versions) {
          _versions.add(_VersionEntry(
            nameCtrl: TextEditingController(text: v.name),
-@@ -71,6 +85,61 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -71,6 +86,61 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
      });
    }
  
@@ -445,7 +641,7 @@ index 11e2fed..19749ea 100644
    Future<void> _save() async {
      if (!_formKey.currentState!.validate()) return;
  
-@@ -87,6 +156,20 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -87,6 +157,20 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
          backgroundColor: AppColors.errorRed));
        return;
      }
@@ -466,7 +662,7 @@ index 11e2fed..19749ea 100644
  
      setState(() => _saving = true);
      try {
-@@ -109,6 +192,9 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -109,6 +193,9 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
          iconBase64:       widget.existing?.iconBase64,
          licenseType:      _licenseType,
          hmacSecret:       _licenseType == LicenseType.hmac ? _secretCtrl.text.trim() : null,
@@ -476,7 +672,26 @@ index 11e2fed..19749ea 100644
        );
        if (widget.existing == null) {
          await DatabaseService.insertSystem(system);
-@@ -149,14 +235,24 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -125,6 +212,18 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+ 
+   @override
+   Widget build(BuildContext context) {
++    if (BuildConfig.isCustomer) {
++      return Scaffold(
++        appBar: AppBar(title: const Text('غير متاح')),
++        body: const Center(
++          child: Padding(
++            padding: EdgeInsets.all(24),
++            child: Text('النسخة دي نسخة عميل — التفعيل والتحقق بس.\nتعديل الأنظمة متاح في نسخة المطوّر.',
++              textAlign: TextAlign.center, style: TextStyle(fontSize: 14)),
++          ),
++        ),
++      );
++    }
+     return Scaffold(
+       appBar: AppBar(
+         title: Text(widget.existing == null ? 'إضافة نظام جديد' : 'تعديل النظام'),
+@@ -149,14 +248,24 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
              Row(children: [
                Expanded(
                  child: _TypeChip(
@@ -504,7 +719,7 @@ index 11e2fed..19749ea 100644
                Expanded(
                  child: _TypeChip(
                    label: '🔐 ECDSA (قديم)',
-@@ -196,6 +292,98 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+@@ -196,6 +305,98 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
                const SizedBox(height: 20),
              ],
  
@@ -605,10 +820,10 @@ index 11e2fed..19749ea 100644
                const Text('نسخ الإصدار',
 diff --git a/lib/services/build_config.dart b/lib/services/build_config.dart
 new file mode 100644
-index 0000000..50941f5
+index 0000000..55d9eb9
 --- /dev/null
 +++ b/lib/services/build_config.dart
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,33 @@
 +/// علامة البناء: نسخة المطوّر (توليد المفاتيح) أو نسخة العميل (تفعيل وتحقق بس).
 +///
 +///   flutter build apk --dart-define=BUILD_FLAVOR=customer
@@ -627,6 +842,15 @@ index 0000000..50941f5
 +  static const String brand = 'Nexus Arab';
 +  static const String author = 'Mohamed-Nitro';
 +  static const String brandLine = '$brand — $author';
++
++  /// إصدار التطبيق (يتغيّر مع كل إصدار، أو من --dart-define=APP_VERSION=…).
++  static const String appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '2.0.0');
++
++  /// رابط مانيفست التحديث الموقّع. فاضي = التحديث مش متظبط في البيلد ده.
++  static const String updateManifestUrl = String.fromEnvironment('UPDATE_MANIFEST_URL', defaultValue: '');
++
++  /// المفتاح العام اللي بيتحقق من توقيع التحديث (نفس مفتاح الترخيص).
++  static const String updatePublicKeyPem = String.fromEnvironment('UPDATE_PUBLIC_KEY_PEM', defaultValue: '');
 +
 +  /// نص دورة الانتهاء (نفس السلوك في كل البرامج).
 +  static const int expiryNoticeDays = 4;   // إشعار كل يوم قبل الانتهاء
@@ -923,10 +1147,10 @@ index d5fe14f..8d31925 100644
  class LicenseService {
 diff --git a/lib/services/miftah_service.dart b/lib/services/miftah_service.dart
 new file mode 100644
-index 0000000..54b0880
+index 0000000..ec1a1f0
 --- /dev/null
 +++ b/lib/services/miftah_service.dart
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,383 @@
 +// Miftah — license issuing and verification in pure Dart.
 +//
 +// This is the vendor-side half used by the vendor-app (Flutter). Customer
@@ -948,6 +1172,7 @@ index 0000000..54b0880
 +  final Map<String, dynamic>? payload;
 +  final int? daysLeft;
 +  final int? expiresAt;
++  final int? graceLeftSeconds;
 +
 +  const MiftahResult({
 +    required this.ok,
@@ -956,6 +1181,7 @@ index 0000000..54b0880
 +    this.payload,
 +    this.daysLeft,
 +    this.expiresAt,
++    this.graceLeftSeconds,
 +  });
 +
 +  String get client => (payload?['c'] ?? '').toString();
@@ -964,21 +1190,23 @@ index 0000000..54b0880
 +class MiftahService {
 +  static const String prefix = 'MFT1';
 +  static const int clockTolerance = 6 * 3600;
-+  static const int warnDays = 14;
++  static const int warnDays = 4;          // إشعار كل يوم في آخر ٤ أيام
++  static const int graceSeconds = 86400;  // يوم سماح واحد بعد الانتهاء
 +
 +  /// Field order is part of the format: the signature covers these exact bytes.
 +  static const List<String> fieldOrder = ['v', 'kid', 'p', 'c', 'h', 'iat', 'exp', 'ed', 'id'];
 +
 +  static const Map<String, String> _messages = {
 +    'OK': 'الترخيص ساري',
-+    'OK_WARN_EXPIRING': 'الاشتراك قرب ينتهي — باقي {days} يوم',
++    'OK_WARN_EXPIRING': 'الاشتراك هينتهي بعد {days} يوم. للتجديد يرجى التوجه للمطور',
++    'OK_GRACE': 'انتهى الاشتراك. عندك يوم سماح واحد بس. للتجديد يرجى التوجه للمطور',
 +    'ERR_NO_KEY': 'مفيش مفتاح تفعيل على الجهاز ده. ابعت رقم الجهاز للمطوّر وهو يبعتلك المفتاح.',
 +    'ERR_MALFORMED': 'صيغة المفتاح غير صحيحة. تأكد إنك نسخت المفتاح كامل من غير ما ينقص حرف.',
 +    'ERR_VERSION': 'المفتاح ده بصيغة قديمة مش مدعومة في النسخة الحالية. اطلب مفتاح جديد.',
 +    'ERR_BAD_SIGNATURE': 'المفتاح غير صالح أو اتعدّل فيه. اطلب مفتاح جديد من المطوّر.',
 +    'ERR_WRONG_PRODUCT': 'المفتاح ده لنظام تاني ({product}). كل نظام له مفتاحه.',
 +    'ERR_HWID': 'المفتاح ده مسجّل على جهاز تاني. ابعت رقم الجهاز الحالي للمطوّر.',
-+    'ERR_EXPIRED': 'انتهى الاشتراك في {date}. جدّد الاشتراك عشان تكمل.',
++    'ERR_EXPIRED': 'انتهى الاشتراك في {date}. للتجديد يرجى التوجه للمطور',
 +    'ERR_NOT_YET': 'تاريخ الجهاز أقدم من تاريخ إصدار المفتاح. ظبط التاريخ والوقت.',
 +    'ERR_CLOCK': 'تاريخ الجهاز رجع لورا. ظبط التاريخ والوقت على الجهاز وبعدها افتح البرنامج.',
 +    'ERR_STATE_TAMPER': 'بيانات الترخيص على الجهاز اتعدّلت. تواصل مع المطوّر.',
@@ -1138,7 +1366,7 @@ index 0000000..54b0880
 +    if (issuedAt > 0 && current + clockTolerance < issuedAt) {
 +      return MiftahResult(ok: false, code: 'ERR_NOT_YET', message: messageFor('ERR_NOT_YET'), payload: payload);
 +    }
-+    if (expiresAt > 0 && current > expiresAt) {
++    if (expiresAt > 0 && current > expiresAt + graceSeconds) {
 +      final date = DateTime.fromMillisecondsSinceEpoch(expiresAt * 1000, isUtc: true)
 +          .toIso8601String()
 +          .substring(0, 10);
@@ -1148,6 +1376,19 @@ index 0000000..54b0880
 +        message: messageFor('ERR_EXPIRED', params: {'date': date}),
 +        payload: payload,
 +        expiresAt: expiresAt,
++      );
++    }
++
++    if (expiresAt > 0 && current > expiresAt) {
++      // داخل يوم السماح: البرنامج بيفتح، ومعاه إشعار واضح.
++      return MiftahResult(
++        ok: true,
++        code: 'OK_GRACE',
++        message: messageFor('OK_GRACE'),
++        payload: payload,
++        daysLeft: 0,
++        expiresAt: expiresAt,
++        graceLeftSeconds: expiresAt + graceSeconds - current,
 +      );
 +    }
 +
@@ -1293,6 +1534,209 @@ index 0000000..54b0880
 +    return Uint8List.fromList(List<int>.generate(length, (_) => random.nextInt(256)));
 +  }
 +}
+diff --git a/lib/services/updater.dart b/lib/services/updater.dart
+new file mode 100644
+index 0000000..a6ef92d
+--- /dev/null
++++ b/lib/services/updater.dart
+@@ -0,0 +1,197 @@
++import 'dart:convert';
++import 'dart:io';
++import 'dart:typed_data';
++
++import 'package:crypto/crypto.dart';
++import 'package:cryptography/cryptography.dart';
++
++/// تحديث ذاتي موقّع: المانيفست بيتوقّع بنفس مفتاح Ed25519 بتاع الترخيص،
++/// والتطبيق جواه المفتاح العام بس — فأي مانيفست غير موقّع بيترفض.
++///
++/// ملف التحديث اللي بيتنشر:
++/// {
++///   "payload": "{\"version\":\"2.1.0\",\"url\":\"https://.../app.exe\",\"sha256\":\"…\",\"notes\":\"…\"}",
++///   "sig": "<base64url لتوقيع Ed25519 على بايتات payload>"
++/// }
++class UpdateManifest {
++  final String version;
++  final String url;
++  final String sha256;
++  final String notes;
++  final DateTime? publishedAt;
++
++  const UpdateManifest({
++    required this.version,
++    required this.url,
++    required this.sha256,
++    this.notes = '',
++    this.publishedAt,
++  });
++
++  static UpdateManifest fromJson(Map<String, dynamic> json) => UpdateManifest(
++        version: '${json['version'] ?? ''}',
++        url: '${json['url'] ?? ''}',
++        sha256: '${json['sha256'] ?? ''}'.toLowerCase(),
++        notes: '${json['notes'] ?? ''}',
++        publishedAt: DateTime.tryParse('${json['publishedAt'] ?? ''}'),
++      );
++}
++
++class UpdateCheck {
++  final bool ok;
++  final String code;
++  final String message;
++  final UpdateManifest? manifest;
++  final bool updateAvailable;
++
++  const UpdateCheck({
++    required this.ok,
++    required this.code,
++    required this.message,
++    this.manifest,
++    this.updateAvailable = false,
++  });
++}
++
++class Updater {
++  static const String codeNoUpdate = 'NO_UPDATE';
++  static const String codeAvailable = 'UPDATE_AVAILABLE';
++  static const String codeBadSignature = 'ERR_BAD_SIGNATURE';
++  static const String codeMalformed = 'ERR_MALFORMED';
++  static const String codeNetwork = 'ERR_NETWORK';
++  static const String codeChecksum = 'ERR_CHECKSUM';
++
++  /// يقارن الإصدارات: 2.10.0 > 2.9.9
++  static int compareVersions(String a, String b) {
++    final left = a.split('.').map((part) => int.tryParse(part.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0).toList();
++    final right = b.split('.').map((part) => int.tryParse(part.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0).toList();
++    final length = left.length > right.length ? left.length : right.length;
++    for (var i = 0; i < length; i++) {
++      final l = i < left.length ? left[i] : 0;
++      final r = i < right.length ? right[i] : 0;
++      if (l != r) return l > r ? 1 : -1;
++    }
++    return 0;
++  }
++
++  /// يتحقق من المانيفست الموقّع ويرجّع هل فيه إصدار أحدث.
++  /// [fetchText] قابل للاستبدال في الاختبارات (شبكة حقيقية افتراضيًا).
++  static Future<UpdateCheck> check({
++    required String manifestUrl,
++    required List<int> publicKeyBytes,
++    required String currentVersion,
++    Future<String> Function(String url)? fetchText,
++  }) async {
++    String body;
++    try {
++      body = await (fetchText ?? _httpGet)(manifestUrl);
++    } catch (e) {
++      return UpdateCheck(
++        ok: false, code: codeNetwork,
++        message: 'مش قادر أوصل لسيرفر التحديثات. اتأكد من النت وجرب تاني.',
++      );
++    }
++
++    Map<String, dynamic> envelope;
++    try {
++      envelope = jsonDecode(body) as Map<String, dynamic>;
++    } catch (_) {
++      return UpdateCheck(ok: false, code: codeMalformed, message: 'ملف التحديث تالف.');
++    }
++
++    final payload = envelope['payload'];
++    final signature = envelope['sig'];
++    if (payload is! String || signature is! String) {
++      return UpdateCheck(ok: false, code: codeMalformed, message: 'ملف التحديث تالف.');
++    }
++
++    final payloadBytes = utf8.encode(payload);
++    final sigBytes = _b64uDecode(signature);
++    final algorithm = Ed25519();
++    final valid = await algorithm.verify(
++      payloadBytes,
++      signature: Signature(sigBytes, publicKey: SimplePublicKey(publicKeyBytes, type: KeyPairType.ed25519)),
++    );
++    if (!valid) {
++      return UpdateCheck(
++        ok: false, code: codeBadSignature,
++        message: 'التحديث غير موقّع أو اتعدّل فيه — تم رفضه.',
++      );
++    }
++
++    UpdateManifest manifest;
++    try {
++      manifest = UpdateManifest.fromJson(jsonDecode(payload) as Map<String, dynamic>);
++    } catch (_) {
++      return UpdateCheck(ok: false, code: codeMalformed, message: 'ملف التحديث تالف.');
++    }
++
++    final newer = compareVersions(manifest.version, currentVersion) > 0;
++    return UpdateCheck(
++      ok: true,
++      code: newer ? codeAvailable : codeNoUpdate,
++      message: newer
++          ? 'فيه إصدار جديد ${manifest.version} (عندك $currentVersion).'
++          : 'إنت على آخر إصدار ($currentVersion).',
++      manifest: manifest,
++      updateAvailable: newer,
++    );
++  }
++
++  /// ينزّل الملف ويتأكد من البصمة قبل ما يرجّعه.
++  static Future<File> download(
++    UpdateManifest manifest,
++    Directory dir, {
++    Future<Uint8List> Function(String url)? fetchBytes,
++  }) async {
++    final bytes = await (fetchBytes ?? _httpGetBytes)(manifest.url);
++    final digest = sha256.convert(bytes).toString();
++    if (manifest.sha256.isNotEmpty && digest != manifest.sha256) {
++      throw StateError('$codeChecksum: البصمة مش مطابقة للملف اللي نزل');
++    }
++    final name = Uri.parse(manifest.url).pathSegments.isEmpty
++        ? 'update.bin'
++        : Uri.parse(manifest.url).pathSegments.last;
++    final file = File('${dir.path}/$name');
++    await file.writeAsBytes(bytes, flush: true);
++    return file;
++  }
++
++  static Uint8List _b64uDecode(String text) {
++    final normalized = text.replaceAll('-', '+').replaceAll('_', '/');
++    final padded = normalized + '=' * ((4 - normalized.length % 4) % 4);
++    return base64.decode(padded);
++  }
++
++  static Future<String> _httpGet(String url) async {
++    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
++    try {
++      final request = await client.getUrl(Uri.parse(url));
++      final response = await request.close();
++      if (response.statusCode != 200) {
++        throw HttpException('HTTP ${response.statusCode}');
++      }
++      return await response.transform(utf8.decoder).join();
++    } finally {
++      client.close(force: true);
++    }
++  }
++
++  static Future<Uint8List> _httpGetBytes(String url) async {
++    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
++    try {
++      final request = await client.getUrl(Uri.parse(url));
++      final response = await request.close();
++      if (response.statusCode != 200) {
++        throw HttpException('HTTP ${response.statusCode}');
++      }
++      final chunks = <int>[];
++      await for (final chunk in response) {
++        chunks.addAll(chunk);
++      }
++      return Uint8List.fromList(chunks);
++    } finally {
++      client.close(force: true);
++    }
++  }
++}
 diff --git a/pubspec.yaml b/pubspec.yaml
 index 340f3b3..bdef1cf 100644
 --- a/pubspec.yaml
@@ -1355,10 +1799,10 @@ index 0000000..89c11e8
 +}
 diff --git a/test/miftah_service_test.dart b/test/miftah_service_test.dart
 new file mode 100644
-index 0000000..119ce8d
+index 0000000..942e829
 --- /dev/null
 +++ b/test/miftah_service_test.dart
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,173 @@
 +import 'dart:convert';
 +import 'dart:typed_data';
 +
@@ -1470,18 +1914,32 @@ index 0000000..119ce8d
 +      publicKeyBytes: MiftahService.publicKeyFromPem(nodePublicPem),
 +      product: 'nabd-clinic',
 +      hwid: hwid,
-+      now: 1829311946 + 86400,
++      now: 1829311946 + 2 * 86400,
 +    );
 +    expect(result.code, 'ERR_EXPIRED');
++    expect(result.message, contains('للتجديد يرجى التوجه للمطور'));
 +  });
 +
-+  test('expiring within two weeks warns but opens', () async {
++  test('one day of grace after expiry still opens', () async {
 +    final result = await MiftahService.verify(
 +      key: nodeKey,
 +      publicKeyBytes: MiftahService.publicKeyFromPem(nodePublicPem),
 +      product: 'nabd-clinic',
 +      hwid: hwid,
-+      now: 1829311946 - 5 * 86400,
++      now: 1829311946 + 3600,
++    );
++    expect(result.ok, isTrue);
++    expect(result.code, 'OK_GRACE');
++    expect(result.graceLeftSeconds, greaterThan(0));
++  });
++
++  test('expiring inside the notice window warns but opens', () async {
++    final result = await MiftahService.verify(
++      key: nodeKey,
++      publicKeyBytes: MiftahService.publicKeyFromPem(nodePublicPem),
++      product: 'nabd-clinic',
++      hwid: hwid,
++      now: 1829311946 - 3 * 86400,
 +    );
 +    expect(result.ok, isTrue);
 +    expect(result.code, 'OK_WARN_EXPIRING');
@@ -1516,5 +1974,127 @@ index 0000000..119ce8d
 +    expect(blob.startsWith('MFENC1:'), isTrue);
 +    expect(await MiftahService.decryptSeed(blob, 'pass-1234'), seed);
 +    expect(() => MiftahService.decryptSeed(blob, 'wrong'), throwsA(anything));
++  });
++}
+diff --git a/test/updater_test.dart b/test/updater_test.dart
+new file mode 100644
+index 0000000..c130b56
+--- /dev/null
++++ b/test/updater_test.dart
+@@ -0,0 +1,116 @@
++import 'dart:convert';
++import 'dart:io';
++import 'dart:typed_data';
++
++import 'package:crypto/crypto.dart';
++import 'package:cryptography/cryptography.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:vendor_dashboard/services/updater.dart';
++
++Future<Map<String, dynamic>> signedEnvelope(Map<String, Object?> manifest) async {
++  final algorithm = Ed25519();
++  final keyPair = await algorithm.newKeyPair();
++  final payload = jsonEncode(manifest);
++  final signature = await algorithm.sign(utf8.encode(payload), keyPair: keyPair);
++  final publicKey = await keyPair.extractPublicKey();
++  return {
++    'body': jsonEncode({'payload': payload, 'sig': base64Url.encode(signature.bytes).replaceAll('=', '')}),
++    'publicKey': publicKey.bytes,
++  };
++}
++
++void main() {
++  TestWidgetsFlutterBinding.ensureInitialized();
++
++  test('a signed manifest for a newer version is accepted', () async {
++    final envelope = await signedEnvelope({
++      'version': '2.1.0',
++      'url': 'https://example.com/app.exe',
++      'sha256': 'a' * 64,
++      'notes': 'أسرع وأثبت',
++    });
++    final result = await Updater.check(
++      manifestUrl: 'https://example.com/latest.json',
++      publicKeyBytes: envelope['publicKey'] as List<int>,
++      currentVersion: '2.0.0',
++      fetchText: (_) async => envelope['body'] as String,
++    );
++    expect(result.ok, isTrue);
++    expect(result.code, Updater.codeAvailable);
++    expect(result.updateAvailable, isTrue);
++    expect(result.manifest!.version, '2.1.0');
++  });
++
++  test('the same version is not an update', () async {
++    final envelope = await signedEnvelope({
++      'version': '2.0.0', 'url': 'https://example.com/app.exe', 'sha256': '',
++    });
++    final result = await Updater.check(
++      manifestUrl: 'x', publicKeyBytes: envelope['publicKey'] as List<int>,
++      currentVersion: '2.0.0', fetchText: (_) async => envelope['body'] as String,
++    );
++    expect(result.code, Updater.codeNoUpdate);
++    expect(result.updateAvailable, isFalse);
++  });
++
++  test('an unsigned or edited manifest is refused', () async {
++    final envelope = await signedEnvelope({
++      'version': '9.9.9', 'url': 'https://evil.example/app.exe', 'sha256': '',
++    });
++    final body = jsonDecode(envelope['body'] as String) as Map<String, dynamic>;
++    body['payload'] = (body['payload'] as String).replaceAll('9.9.9', '9.9.9');
++    final tampered = jsonEncode({
++      'payload': jsonEncode({'version': '9.9.9', 'url': 'https://evil.example/app.exe', 'sha256': '', 'notes': 'x'}),
++      'sig': body['sig'],
++    });
++    final result = await Updater.check(
++      manifestUrl: 'x', publicKeyBytes: envelope['publicKey'] as List<int>,
++      currentVersion: '2.0.0', fetchText: (_) async => tampered,
++    );
++    expect(result.ok, isFalse);
++    expect(result.code, Updater.codeBadSignature);
++  });
++
++  test('a manifest signed by another key is refused', () async {
++    final envelope = await signedEnvelope({'version': '3.0.0', 'url': 'https://x/y', 'sha256': ''});
++    final other = Ed25519().newKeyPair();
++    final otherKey = await (await other).extractPublicKey();
++    final result = await Updater.check(
++      manifestUrl: 'x', publicKeyBytes: otherKey.bytes,
++      currentVersion: '2.0.0', fetchText: (_) async => envelope['body'] as String,
++    );
++    expect(result.code, Updater.codeBadSignature);
++  });
++
++  test('version comparison is numeric, not alphabetical', () {
++    expect(Updater.compareVersions('2.10.0', '2.9.9'), 1);
++    expect(Updater.compareVersions('2.0.0', '2.0.0'), 0);
++    expect(Updater.compareVersions('1.9.9', '2.0.0'), -1);
++    expect(Updater.compareVersions('2.0.1', '2.0'), 1);
++  });
++
++  test('a download whose hash does not match is rejected', () async {
++    final dir = await Directory.systemTemp.createTemp('upd');
++    final manifest = UpdateManifest(
++      version: '2.1.0', url: 'https://example.com/app.bin',
++      sha256: sha256.convert(utf8.encode('the real file')).toString(),
++    );
++    expect(
++      () => Updater.download(manifest, dir,
++        fetchBytes: (_) async => Uint8List.fromList(utf8.encode('a different file'))),
++      throwsA(isA<StateError>()),
++    );
++  });
++
++  test('a download with the right hash is saved', () async {
++    final dir = await Directory.systemTemp.createTemp('upd-ok');
++    final bytes = utf8.encode('installer bytes');
++    final manifest = UpdateManifest(
++      version: '2.1.0', url: 'https://example.com/app.bin',
++      sha256: sha256.convert(bytes).toString(),
++    );
++    final file = await Updater.download(manifest, dir,
++      fetchBytes: (_) async => Uint8List.fromList(bytes));
++    expect(await file.readAsBytes(), bytes);
 +  });
 +}

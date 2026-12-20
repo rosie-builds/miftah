@@ -1,10 +1,10 @@
 {
-  "key": "MFT1.eyJ2IjoyLCJraWQiOiJtMSIsInAiOiJzdWZyYS1kZXNrdG9wIiwiYyI6Iti52YrYp9iv2Kkg2KfZhNmG2YjYsSIsImgiOiJDS1lQLVhFQUctQzhaNS1YRzNEIiwiaWF0IjoxNzk3Nzc2MDk2LCJleHAiOjE4MjkzMTIwOTYsImVkIjoicHJvIiwiaWQiOiJTRi0yMDI2LTAwMDEifQ.RMDn1I7E9OYmWY64mdG2E68bBzUuh_04-KqZX9Arkhw3JSxGOib_0Bb0JZz-WQ--KqVyGztpnyQpS3jd88SsCw",
+  "key": "MFT1.eyJ2IjoyLCJraWQiOiJtMSIsInAiOiJzdWZyYS1kZXNrdG9wIiwiYyI6Iti52YrYp9iv2Kkg2KfZhNmG2YjYsSIsImgiOiJDS1lQLVhFQUctQzhaNS1YRzNEIiwiaWF0IjoxNzk3Nzg3NjgyLCJleHAiOjE4MjkzMjM2ODIsImVkIjoicHJvIiwiaWQiOiJTRi0yMDI2LTAwMDEifQ.QqEAO7xUw5xg8dWEFfOg8RsAoLx39GpyiEFDwSFHs3gCH_6eq9oYBvnpY4Leg0xpjeCwqm4UZMydjjTt4cRRDw",
   "product": "nabd-clinic",
   "client": "عيادة النور",
   "hwid": "CKYP-XEAG-C8Z5-XG3D",
   "licenseId": "SF-2026-0001",
-  "expiresAt": "2027-12-20T14:14:56.000Z",
+  "expiresAt": "2027-12-20T17:28:02.000Z",
   "scenario": "wrong-product",
   "note": "مفتاح نظام تاني (سفرة)"
 }

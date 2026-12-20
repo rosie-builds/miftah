@@ -36,8 +36,9 @@ const base = JSON.parse(Buffer.from(issue().split('.')[1], 'base64url').toString
 const cases = [
   { name: 'valid', key: issue(), now: T0, expect: 'OK' },
   { name: 'valid_after_a_year', key: issue(), now: T0 + 300 * 86400, expect: 'OK' },
-  { name: 'expiring_soon', key: issue({ days: 10 }), now: T0, expect: 'OK_WARN_EXPIRING' },
-  { name: 'expired', key: issue({ days: 30 }), now: T0 + 31 * 86400, expect: 'ERR_EXPIRED' },
+  { name: 'expiring_soon', key: issue({ days: 3 }), now: T0, expect: 'OK_WARN_EXPIRING' },
+  { name: 'expired', key: issue({ days: 30 }), now: T0 + 32 * 86400, expect: 'ERR_EXPIRED' },
+  { name: 'grace_day', key: issue({ days: 30 }), now: T0 + 30 * 86400 + 3600, expect: 'OK_GRACE' },
   { name: 'wrong_product', key: issue({ product: 'sufra-desktop' }), now: T0, expect: 'ERR_WRONG_PRODUCT' },
   { name: 'wrong_machine', key: issue({ hwid: 'AAAA-BBBB-CCCC-DDDD' }), now: T0, expect: 'ERR_HWID' },
   { name: 'floating', key: issue({ hwid: '*' }), now: T0, expect: 'OK' },
@@ -66,11 +67,12 @@ const vectors = {
   product: 'nabd-clinic',
   hwid: HWID,
   clockTolerance: 21600,
-  warnDays: 14,
+  warnDays: 4,
+  graceSeconds: 86400,
   cases: cases.map((item) => {
     const result = verifyKey({
       key: item.key, publicKey: kp.publicKeyPem, product: 'nabd-clinic', hwid: HWID,
-      now: item.now, clockTolerance: 21600, warnDays: 14,
+      now: item.now, clockTolerance: 21600, warnDays: 4,
     });
     if (result.code !== item.expect) {
       throw new Error(`vector ${item.name}: Node says ${result.code}, expected ${item.expect}`);

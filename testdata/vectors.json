@@ -4,7 +4,8 @@
   "product": "nabd-clinic",
   "hwid": "CKYP-XEAG-C8Z5-XG3D",
   "clockTolerance": 21600,
-  "warnDays": 14,
+  "warnDays": 4,
+  "graceSeconds": 86400,
   "cases": [
     {
       "name": "valid",
@@ -20,15 +21,21 @@
     },
     {
       "name": "expiring_soon",
-      "key": "MFT1.eyJ2IjoyLCJraWQiOiJtMSIsInAiOiJuYWJkLWNsaW5pYyIsImMiOiLYudmK2KfYr9ipINin2YTZhtmI2LEiLCJoIjoiQ0tZUC1YRUFHLUM4WjUtWEczRCIsImlhdCI6MTc5Nzc3NTk0NiwiZXhwIjoxNzk4NjM5OTQ2LCJlZCI6InBybyIsImlkIjoiTkItMDAwMSJ9.l-jRa0Oy1IlY3ts7qRDlWa-7LhotCMWTSTDHtXIVez4g55dhThP4WHEJmlm0r4C3nXr-4-cM2-ke68LIlpTNBA",
+      "key": "MFT1.eyJ2IjoyLCJraWQiOiJtMSIsInAiOiJuYWJkLWNsaW5pYyIsImMiOiLYudmK2KfYr9ipINin2YTZhtmI2LEiLCJoIjoiQ0tZUC1YRUFHLUM4WjUtWEczRCIsImlhdCI6MTc5Nzc3NTk0NiwiZXhwIjoxNzk4MDM1MTQ2LCJlZCI6InBybyIsImlkIjoiTkItMDAwMSJ9.TDIuhnG5eZjSm5Rtgn1FdLXrM83ABS2CF0ddD9ASz9YbUNb8nzA4jKEUFPfNAXIc_jWo8GF_CIZZjyDBdorzBg",
       "now": 1797775946,
       "expect": "OK_WARN_EXPIRING"
     },
     {
       "name": "expired",
       "key": "MFT1.eyJ2IjoyLCJraWQiOiJtMSIsInAiOiJuYWJkLWNsaW5pYyIsImMiOiLYudmK2KfYr9ipINin2YTZhtmI2LEiLCJoIjoiQ0tZUC1YRUFHLUM4WjUtWEczRCIsImlhdCI6MTc5Nzc3NTk0NiwiZXhwIjoxODAwMzY3OTQ2LCJlZCI6InBybyIsImlkIjoiTkItMDAwMSJ9.kyFExfTIgtGl1oNrAgpP9lsGcWWBQ6c4Ix94mxVxAMLaVlijjbePV9G_6VBLNX8xIqTfvE5MFnBjbpUOAxRUCQ",
-      "now": 1800454346,
+      "now": 1800540746,
       "expect": "ERR_EXPIRED"
+    },
+    {
+      "name": "grace_day",
+      "key": "MFT1.eyJ2IjoyLCJraWQiOiJtMSIsInAiOiJuYWJkLWNsaW5pYyIsImMiOiLYudmK2KfYr9ipINin2YTZhtmI2LEiLCJoIjoiQ0tZUC1YRUFHLUM4WjUtWEczRCIsImlhdCI6MTc5Nzc3NTk0NiwiZXhwIjoxODAwMzY3OTQ2LCJlZCI6InBybyIsImlkIjoiTkItMDAwMSJ9.kyFExfTIgtGl1oNrAgpP9lsGcWWBQ6c4Ix94mxVxAMLaVlijjbePV9G_6VBLNX8xIqTfvE5MFnBjbpUOAxRUCQ",
+      "now": 1800371546,
+      "expect": "OK_GRACE"
     },
     {
       "name": "wrong_product",
@@ -92,7 +99,7 @@
     },
     {
       "name": "signed_by_other_key",
-      "key": "MFT1.eyJ2IjoyLCJraWQiOiJtMSIsInAiOiJuYWJkLWNsaW5pYyIsImMiOiJ4IiwiaCI6IkNLWVAtWEVBRy1DOFo1LVhHM0QiLCJpYXQiOjE3OTc3NzU5NDYsImV4cCI6MTgyOTMxMTk0NiwiZWQiOiJwcm8iLCJpZCI6IiJ9.a-YSATFMil2YUiAlEdtxo6JzHxTIGSJ2tYxDpI7p8hFPsQCpuN067JVEYwhm-Zhmv-0hVPh6y6iMYGCG-m0BBw",
+      "key": "MFT1.eyJ2IjoyLCJraWQiOiJtMSIsInAiOiJuYWJkLWNsaW5pYyIsImMiOiJ4IiwiaCI6IkNLWVAtWEVBRy1DOFo1LVhHM0QiLCJpYXQiOjE3OTc3NzU5NDYsImV4cCI6MTgyOTMxMTk0NiwiZWQiOiJwcm8iLCJpZCI6IiJ9.yuPE7LThZTfN6gHaVQpSrGiB5abybgJwJvKHdkF2CyMohDmimy5dySdUwdhNbDqLYj1hPlaY5ouLjZOmBwOQBg",
       "now": 1797775946,
       "expect": "ERR_BAD_SIGNATURE"
     }

@@ -19,6 +19,7 @@ class MiftahResult {
   final Map<String, dynamic>? payload;
   final int? daysLeft;
   final int? expiresAt;
+  final int? graceLeftSeconds;
 
   const MiftahResult({
     required this.ok,
@@ -27,6 +28,7 @@ class MiftahResult {
     this.payload,
     this.daysLeft,
     this.expiresAt,
+    this.graceLeftSeconds,
   });
 
   String get client => (payload?['c'] ?? '').toString();
@@ -35,21 +37,23 @@ class MiftahResult {
 class MiftahService {
   static const String prefix = 'MFT1';
   static const int clockTolerance = 6 * 3600;
-  static const int warnDays = 14;
+  static const int warnDays = 4;          // إشعار كل يوم في آخر ٤ أيام
+  static const int graceSeconds = 86400;  // يوم سماح واحد بعد الانتهاء
 
   /// Field order is part of the format: the signature covers these exact bytes.
   static const List<String> fieldOrder = ['v', 'kid', 'p', 'c', 'h', 'iat', 'exp', 'ed', 'id'];
 
   static const Map<String, String> _messages = {
     'OK': 'الترخيص ساري',
-    'OK_WARN_EXPIRING': 'الاشتراك قرب ينتهي — باقي {days} يوم',
+    'OK_WARN_EXPIRING': 'الاشتراك هينتهي بعد {days} يوم. للتجديد يرجى التوجه للمطور',
+    'OK_GRACE': 'انتهى الاشتراك. عندك يوم سماح واحد بس. للتجديد يرجى التوجه للمطور',
     'ERR_NO_KEY': 'مفيش مفتاح تفعيل على الجهاز ده. ابعت رقم الجهاز للمطوّر وهو يبعتلك المفتاح.',
     'ERR_MALFORMED': 'صيغة المفتاح غير صحيحة. تأكد إنك نسخت المفتاح كامل من غير ما ينقص حرف.',
     'ERR_VERSION': 'المفتاح ده بصيغة قديمة مش مدعومة في النسخة الحالية. اطلب مفتاح جديد.',
     'ERR_BAD_SIGNATURE': 'المفتاح غير صالح أو اتعدّل فيه. اطلب مفتاح جديد من المطوّر.',
     'ERR_WRONG_PRODUCT': 'المفتاح ده لنظام تاني ({product}). كل نظام له مفتاحه.',
     'ERR_HWID': 'المفتاح ده مسجّل على جهاز تاني. ابعت رقم الجهاز الحالي للمطوّر.',
-    'ERR_EXPIRED': 'انتهى الاشتراك في {date}. جدّد الاشتراك عشان تكمل.',
+    'ERR_EXPIRED': 'انتهى الاشتراك في {date}. للتجديد يرجى التوجه للمطور',
     'ERR_NOT_YET': 'تاريخ الجهاز أقدم من تاريخ إصدار المفتاح. ظبط التاريخ والوقت.',
     'ERR_CLOCK': 'تاريخ الجهاز رجع لورا. ظبط التاريخ والوقت على الجهاز وبعدها افتح البرنامج.',
     'ERR_STATE_TAMPER': 'بيانات الترخيص على الجهاز اتعدّلت. تواصل مع المطوّر.',
@@ -209,7 +213,7 @@ class MiftahService {
     if (issuedAt > 0 && current + clockTolerance < issuedAt) {
       return MiftahResult(ok: false, code: 'ERR_NOT_YET', message: messageFor('ERR_NOT_YET'), payload: payload);
     }
-    if (expiresAt > 0 && current > expiresAt) {
+    if (expiresAt > 0 && current > expiresAt + graceSeconds) {
       final date = DateTime.fromMillisecondsSinceEpoch(expiresAt * 1000, isUtc: true)
           .toIso8601String()
           .substring(0, 10);
@@ -219,6 +223,19 @@ class MiftahService {
         message: messageFor('ERR_EXPIRED', params: {'date': date}),
         payload: payload,
         expiresAt: expiresAt,
+      );
+    }
+
+    if (expiresAt > 0 && current > expiresAt) {
+      // داخل يوم السماح: البرنامج بيفتح، ومعاه إشعار واضح.
+      return MiftahResult(
+        ok: true,
+        code: 'OK_GRACE',
+        message: messageFor('OK_GRACE'),
+        payload: payload,
+        daysLeft: 0,
+        expiresAt: expiresAt,
+        graceLeftSeconds: expiresAt + graceSeconds - current,
       );
     }
 

@@ -7,7 +7,8 @@ const crypto = require('crypto');
 const { parseKey } = require('./key');
 const { message } = require('./messages');
 
-const DEFAULT_WARN_DAYS = 14;
+const DEFAULT_WARN_DAYS = 4;        // إشعار كل يوم في آخر ٤ أيام
+const DEFAULT_GRACE_SECONDS = 86400; // يوم سماح واحد بعد الانتهاء
 
 function normalizeHwid(value) {
   return String(value || '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
@@ -38,6 +39,7 @@ function verifyKey(options) {
     now = Math.floor(Date.now() / 1000),
     clockTolerance = 6 * 3600,
     warnDays = DEFAULT_WARN_DAYS,
+    graceSeconds = DEFAULT_GRACE_SECONDS,
   } = options || {};
 
   if (!key) return fail('ERR_NO_KEY');
@@ -87,9 +89,27 @@ function verifyKey(options) {
     return fail('ERR_NOT_YET', { payload });
   }
 
-  if (exp > 0 && now > exp) {
+  const inGrace = exp > 0 && now > exp && now <= exp + graceSeconds;
+  if (exp > 0 && now > exp + graceSeconds) {
     const date = new Date(exp * 1000).toISOString().slice(0, 10);
     return fail('ERR_EXPIRED', { payload, params: { date }, expiredAt: exp });
+  }
+
+  if (inGrace) {
+    return {
+      ok: true,
+      code: 'OK_GRACE',
+      message: message('OK_GRACE'),
+      payload,
+      daysLeft: 0,
+      graceLeftSeconds: Math.max(0, exp + graceSeconds - now),
+      expiresAt: exp,
+      client: payload.c || '',
+      edition: payload.ed || '',
+      licenseId: payload.id || '',
+      product: payload.p || '',
+      hwid: payload.h || '',
+    };
   }
 
   const daysLeft = exp > 0 ? Math.max(0, Math.ceil((exp - now) / 86400)) : null;
@@ -111,4 +131,4 @@ function verifyKey(options) {
   };
 }
 
-module.exports = { verifyKey, normalizeHwid, DEFAULT_WARN_DAYS };
+module.exports = { verifyKey, normalizeHwid, DEFAULT_WARN_DAYS, DEFAULT_GRACE_SECONDS };

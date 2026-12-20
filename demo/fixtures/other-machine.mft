@@ -1,10 +1,10 @@
 {
-  "key": "MFT1.eyJ2IjoyLCJraWQiOiJtMSIsInAiOiJuYWJkLWNsaW5pYyIsImMiOiLYudmK2KfYr9ipINiq2KfZhtmK2KkiLCJoIjoiQUFBQS1CQkJCLUNDQ0MtRERERCIsImlhdCI6MTc5Nzc3NjA5NiwiZXhwIjoxODI5MzEyMDk2LCJlZCI6InBybyIsImlkIjoiTkItMjAyNi0wMDAzIn0.ki0JEGoncUntK8TMN_wvHEU3mtWbV5IsTn_geqam1-DmYHBejYVKtKORArFNlzv6ZNFFRz7K7Wu5PFAMtC-9Dw",
+  "key": "MFT1.eyJ2IjoyLCJraWQiOiJtMSIsInAiOiJuYWJkLWNsaW5pYyIsImMiOiLYudmK2KfYr9ipINiq2KfZhtmK2KkiLCJoIjoiQUFBQS1CQkJCLUNDQ0MtRERERCIsImlhdCI6MTc5Nzc4NzY4MiwiZXhwIjoxODI5MzIzNjgyLCJlZCI6InBybyIsImlkIjoiTkItMjAyNi0wMDAzIn0.vDKFIpWSk5W6zmFytdFqgfvAeF4EUmZC9ngPqKfERXEoh8IddPpZDNRMY9jJYb1jgTO2wTsAq-5z5GDpL9qQAA",
   "product": "nabd-clinic",
   "client": "عيادة تانية",
   "hwid": "AAAA-BBBB-CCCC-DDDD",
   "licenseId": "NB-2026-0003",
-  "expiresAt": "2027-12-20T14:14:56.000Z",
+  "expiresAt": "2027-12-20T17:28:02.000Z",
   "scenario": "other-machine",
   "note": "مفتاح متسجل على جهاز تاني"
 }

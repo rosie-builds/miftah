@@ -174,10 +174,10 @@ index 0000000..48be0b9
 +});
 diff --git a/electron/license/license.html b/electron/license/license.html
 new file mode 100644
-index 0000000..1aeac9c
+index 0000000..379087c
 --- /dev/null
 +++ b/electron/license/license.html
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,244 @@
 +<!doctype html>
 +<html lang="ar" dir="rtl">
 +<head>
@@ -354,10 +354,12 @@ index 0000000..1aeac9c
 +
 +    const licensed = status.ok;
 +    els.box.classList.toggle('ok', licensed && status.code === 'OK');
-+    els.box.classList.toggle('warn', licensed && status.code === 'OK_WARN_EXPIRING');
++    els.box.classList.toggle('warn', licensed && (status.code === 'OK_WARN_EXPIRING' || status.code === 'OK_GRACE'));
 +
 +    els.title.textContent = licensed
-+      ? (status.code === 'OK_WARN_EXPIRING' ? 'الترخيص ساري — قرب ينتهي' : 'الترخيص ساري')
++      ? (status.code === 'OK_GRACE'
++          ? 'انتهى الاشتراك — يوم سماح'
++          : (status.code === 'OK_WARN_EXPIRING' ? 'الترخيص ساري — قرب ينتهي' : 'الترخيص ساري'))
 +      : 'النسخة غير مفعّلة';
 +    els.text.textContent = status.message || '';
 +
@@ -994,10 +996,10 @@ index 0000000..09aa977
 +module.exports = { Miftah };
 diff --git a/electron/miftah/messages.js b/electron/miftah/messages.js
 new file mode 100644
-index 0000000..e65e3ef
+index 0000000..d69d06e
 --- /dev/null
 +++ b/electron/miftah/messages.js
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,32 @@
 +'use strict';
 +/*
 + * Status codes and the Arabic text shown to the customer.
@@ -1005,14 +1007,15 @@ index 0000000..e65e3ef
 + */
 +const MESSAGES = {
 +  OK: 'الترخيص ساري',
-+  OK_WARN_EXPIRING: 'الاشتراك قرب ينتهي — باقي {days} يوم',
++  OK_WARN_EXPIRING: 'الاشتراك هينتهي بعد {days} يوم. للتجديد يرجى التوجه للمطور',
++  OK_GRACE: 'انتهى الاشتراك. عندك يوم سماح واحد بس. للتجديد يرجى التوجه للمطور',
 +  ERR_NO_KEY: 'مفيش مفتاح تفعيل على الجهاز ده. ابعت رقم الجهاز للمطوّر وهو يبعتلك المفتاح.',
 +  ERR_MALFORMED: 'صيغة المفتاح غير صحيحة. تأكد إنك نسخت المفتاح كامل من غير ما ينقص حرف.',
 +  ERR_VERSION: 'المفتاح ده بصيغة قديمة مش مدعومة في النسخة الحالية. اطلب مفتاح جديد.',
 +  ERR_BAD_SIGNATURE: 'المفتاح غير صالح أو اتعدّل فيه. اطلب مفتاح جديد من المطوّر.',
 +  ERR_WRONG_PRODUCT: 'المفتاح ده لنظام تاني ({product}). كل نظام له مفتاحه.',
 +  ERR_HWID: 'المفتاح ده مسجّل على جهاز تاني. ابعت رقم الجهاز الحالي للمطوّر.',
-+  ERR_EXPIRED: 'انتهى الاشتراك في {date}. جدّد الاشتراك عشان تكمل.',
++  ERR_EXPIRED: 'انتهى الاشتراك في {date}. للتجديد يرجى التوجه للمطور',
 +  ERR_NOT_YET: 'تاريخ الجهاز أقدم من تاريخ إصدار المفتاح. ظبط التاريخ والوقت.',
 +  ERR_CLOCK: 'تاريخ الجهاز رجع لورا. ظبط التاريخ والوقت على الجهاز وبعدها افتح البرنامج.',
 +  ERR_STATE_TAMPER: 'بيانات الترخيص على الجهاز اتعدّلت. تواصل مع المطوّر.',
@@ -1134,10 +1137,10 @@ index 0000000..5fed33a
 +module.exports = { FileStore, RegistryStore, DbStore, MemoryStore };
 diff --git a/electron/miftah/verify.js b/electron/miftah/verify.js
 new file mode 100644
-index 0000000..35cf802
+index 0000000..065d9dc
 --- /dev/null
 +++ b/electron/miftah/verify.js
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,134 @@
 +'use strict';
 +/*
 + * Offline license verification. Pure function: no file system, no clock.
@@ -1147,7 +1150,8 @@ index 0000000..35cf802
 +const { parseKey } = require('./key');
 +const { message } = require('./messages');
 +
-+const DEFAULT_WARN_DAYS = 14;
++const DEFAULT_WARN_DAYS = 4;        // إشعار كل يوم في آخر ٤ أيام
++const DEFAULT_GRACE_SECONDS = 86400; // يوم سماح واحد بعد الانتهاء
 +
 +function normalizeHwid(value) {
 +  return String(value || '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
@@ -1178,6 +1182,7 @@ index 0000000..35cf802
 +    now = Math.floor(Date.now() / 1000),
 +    clockTolerance = 6 * 3600,
 +    warnDays = DEFAULT_WARN_DAYS,
++    graceSeconds = DEFAULT_GRACE_SECONDS,
 +  } = options || {};
 +
 +  if (!key) return fail('ERR_NO_KEY');
@@ -1227,9 +1232,27 @@ index 0000000..35cf802
 +    return fail('ERR_NOT_YET', { payload });
 +  }
 +
-+  if (exp > 0 && now > exp) {
++  const inGrace = exp > 0 && now > exp && now <= exp + graceSeconds;
++  if (exp > 0 && now > exp + graceSeconds) {
 +    const date = new Date(exp * 1000).toISOString().slice(0, 10);
 +    return fail('ERR_EXPIRED', { payload, params: { date }, expiredAt: exp });
++  }
++
++  if (inGrace) {
++    return {
++      ok: true,
++      code: 'OK_GRACE',
++      message: message('OK_GRACE'),
++      payload,
++      daysLeft: 0,
++      graceLeftSeconds: Math.max(0, exp + graceSeconds - now),
++      expiresAt: exp,
++      client: payload.c || '',
++      edition: payload.ed || '',
++      licenseId: payload.id || '',
++      product: payload.p || '',
++      hwid: payload.h || '',
++    };
 +  }
 +
 +  const daysLeft = exp > 0 ? Math.max(0, Math.ceil((exp - now) / 86400)) : null;
@@ -1251,13 +1274,13 @@ index 0000000..35cf802
 +  };
 +}
 +
-+module.exports = { verifyKey, normalizeHwid, DEFAULT_WARN_DAYS };
++module.exports = { verifyKey, normalizeHwid, DEFAULT_WARN_DAYS, DEFAULT_GRACE_SECONDS };
 diff --git a/scripts/license-demo.js b/scripts/license-demo.js
 new file mode 100644
-index 0000000..b660e78
+index 0000000..af6e19a
 --- /dev/null
 +++ b/scripts/license-demo.js
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,180 @@
 +'use strict';
 +/*
 + * Real-app proof for the Miftah license gate.
@@ -1340,6 +1363,8 @@ index 0000000..b660e78
 +    appShot: '08-app-unlocked-state-file-deleted.png', seed: true },
 +  { name: 'expiring_soon', fixture: 'expiring.mft', expect: 'OK_WARN_EXPIRING',
 +    appShot: '09-app-unlocked-expiring.png', seed: true },
++  { name: 'grace_day', fixture: 'grace.mft', expect: 'OK_GRACE',
++    appShot: '10-app-unlocked-grace.png', seed: true },
 +];
 +
 +async function runScenario(scenario) {
