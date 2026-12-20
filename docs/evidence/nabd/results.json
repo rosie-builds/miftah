@@ -1,0 +1,119 @@
+{
+  "ranAt": "2026-12-20T14:16:14.589Z",
+  "hwid": "CKYP-XEAG-C8Z5-XG3D",
+  "results": [
+    {
+      "scenario": "no_key",
+      "expected": "ERR_NO_KEY",
+      "actual": "ERR_NO_KEY",
+      "message": "مفيش مفتاح تفعيل على الجهاز ده. ابعت رقم الجهاز للمطوّر وهو يبعتلك المفتاح.",
+      "hwid": "CKYP-XEAG-C8Z5-XG3D",
+      "ui": {
+        "title": "النسخة غير مفعّلة",
+        "text": "مفيش مفتاح تفعيل على الجهاز ده. ابعت رقم الجهاز للمطوّر وهو يبعتلك المفتاح.",
+        "hwid": "CKYP-XEAG-C8Z5-XG3D"
+      },
+      "passed": true
+    },
+    {
+      "scenario": "activate_valid",
+      "expected": "OK",
+      "actual": "ERR_NO_KEY",
+      "message": "مفيش مفتاح تفعيل على الجهاز ده. ابعت رقم الجهاز للمطوّر وهو يبعتلك المفتاح.",
+      "hwid": "CKYP-XEAG-C8Z5-XG3D",
+      "ui": {
+        "title": "النسخة غير مفعّلة",
+        "text": "مفيش مفتاح تفعيل على الجهاز ده. ابعت رقم الجهاز للمطوّر وهو يبعتلك المفتاح.",
+        "hwid": "CKYP-XEAG-C8Z5-XG3D"
+      },
+      "afterActivation": "OK",
+      "client": "عيادة النور",
+      "daysLeft": 365,
+      "mainWindowOpen": true,
+      "passed": true
+    },
+    {
+      "scenario": "expired",
+      "expected": "ERR_EXPIRED",
+      "actual": "ERR_EXPIRED",
+      "message": "انتهى الاشتراك في 2026-11-15. جدّد الاشتراك عشان تكمل.",
+      "hwid": "CKYP-XEAG-C8Z5-XG3D",
+      "ui": {
+        "title": "النسخة غير مفعّلة",
+        "text": "انتهى الاشتراك في 2026-11-15. جدّد الاشتراك عشان تكمل.",
+        "hwid": "CKYP-XEAG-C8Z5-XG3D"
+      },
+      "passed": true
+    },
+    {
+      "scenario": "tampered",
+      "expected": "ERR_BAD_SIGNATURE",
+      "actual": "ERR_BAD_SIGNATURE",
+      "message": "المفتاح غير صالح أو اتعدّل فيه. اطلب مفتاح جديد من المطوّر.",
+      "hwid": "CKYP-XEAG-C8Z5-XG3D",
+      "ui": {
+        "title": "النسخة غير مفعّلة",
+        "text": "المفتاح غير صالح أو اتعدّل فيه. اطلب مفتاح جديد من المطوّر.",
+        "hwid": "CKYP-XEAG-C8Z5-XG3D"
+      },
+      "passed": true
+    },
+    {
+      "scenario": "other_machine",
+      "expected": "ERR_HWID",
+      "actual": "ERR_HWID",
+      "message": "المفتاح ده مسجّل على جهاز تاني. ابعت رقم الجهاز الحالي للمطوّر.",
+      "hwid": "CKYP-XEAG-C8Z5-XG3D",
+      "ui": {
+        "title": "النسخة غير مفعّلة",
+        "text": "المفتاح ده مسجّل على جهاز تاني. ابعت رقم الجهاز الحالي للمطوّر.",
+        "hwid": "CKYP-XEAG-C8Z5-XG3D"
+      },
+      "passed": true
+    },
+    {
+      "scenario": "wrong_product",
+      "expected": "ERR_WRONG_PRODUCT",
+      "actual": "ERR_WRONG_PRODUCT",
+      "message": "المفتاح ده لنظام تاني (sufra-desktop). كل نظام له مفتاحه.",
+      "hwid": "CKYP-XEAG-C8Z5-XG3D",
+      "ui": {
+        "title": "النسخة غير مفعّلة",
+        "text": "المفتاح ده لنظام تاني (sufra-desktop). كل نظام له مفتاحه.",
+        "hwid": "CKYP-XEAG-C8Z5-XG3D"
+      },
+      "passed": true
+    },
+    {
+      "scenario": "clock_rollback",
+      "expected": "ERR_CLOCK",
+      "actual": "ERR_CLOCK",
+      "message": "تاريخ الجهاز رجع لورا. ظبط التاريخ والوقت على الجهاز وبعدها افتح البرنامج.",
+      "hwid": "CKYP-XEAG-C8Z5-XG3D",
+      "ui": {
+        "title": "النسخة غير مفعّلة",
+        "text": "تاريخ الجهاز رجع لورا. ظبط التاريخ والوقت على الجهاز وبعدها افتح البرنامج.",
+        "hwid": "CKYP-XEAG-C8Z5-XG3D"
+      },
+      "passed": true
+    },
+    {
+      "scenario": "state_file_deleted",
+      "expected": "OK",
+      "actual": "OK",
+      "message": "الترخيص ساري",
+      "hwid": "CKYP-XEAG-C8Z5-XG3D",
+      "mainWindowOpen": true,
+      "passed": true
+    },
+    {
+      "scenario": "expiring_soon",
+      "expected": "OK_WARN_EXPIRING",
+      "actual": "OK_WARN_EXPIRING",
+      "message": "الاشتراك قرب ينتهي — باقي 9 يوم",
+      "hwid": "CKYP-XEAG-C8Z5-XG3D",
+      "mainWindowOpen": true,
+      "passed": true
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "miftah-license",
+  "version": "1.0.0",
+  "description": "Miftah — offline license verification for desktop apps (Ed25519 + HWID + clock guard)",
+  "main": "index.js",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "files": ["index.js", "lib/"]
+}

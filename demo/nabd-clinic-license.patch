@@ -1,0 +1,1573 @@
+diff --git a/electron/license/config.js b/electron/license/config.js
+new file mode 100644
+index 0000000..ae7553e
+--- /dev/null
++++ b/electron/license/config.js
+@@ -0,0 +1,12 @@
++'use strict';
++/*
++ * Release-time constants for the Nabd Clinic license gate.
++ * BUILD_EPOCH stops "set the clock back before the first run": the app refuses
++ * to start on a machine whose clock is older than the build itself.
++ */
++module.exports = {
++  PRODUCT: 'nabd-clinic',
++  PRODUCT_NAME: 'نبض — إدارة العيادة',
++  // 2026-12-20T00:00:00Z
++  BUILD_EPOCH: 1797782400,
++};
+diff --git a/electron/license/gate.js b/electron/license/gate.js
+new file mode 100644
+index 0000000..ea9f5c7
+--- /dev/null
++++ b/electron/license/gate.js
+@@ -0,0 +1,134 @@
++'use strict';
++/*
++ * License gate for Nabd Clinic.
++ *
++ * Startup: openDatabase -> gate.status() -> main window, or the activation
++ * window. While the app runs the gate re-checks every 30 minutes; if the
++ * license stops being valid (expiry, clock rollback) the main window is
++ * replaced by the activation window.
++ */
++const path = require('path');
++const fs = require('fs');
++const { shell } = require('electron');
++const { Miftah } = require('../miftah');
++const { PRODUCT, PRODUCT_NAME, BUILD_EPOCH } = require('./config');
++const { sqliteAdapter } = require('./state-store');
++
++const PUBLIC_KEY_PATH = path.join(__dirname, 'public_key.pem');
++const RECHECK_INTERVAL_MS = 30 * 60 * 1000;
++
++function createLicenseGate(options) {
++  const { app, BrowserWindow, ipcMain, dataDir, db, onUnlocked } = options;
++
++  const manager = new Miftah({
++    product: PRODUCT,
++    publicKeyPem: fs.readFileSync(PUBLIC_KEY_PATH, 'utf8'),
++    dataDir,
++    buildEpoch: BUILD_EPOCH,
++    dbAdapter: sqliteAdapter(db),
++  });
++
++  let licenseWindow = null;
++  let mainWindow = null;
++  let unlocked = false;
++  let timer = null;
++
++  const channels = ['license:status', 'license:activate', 'license:quit', 'license:openFolder'];
++  for (const channel of channels) {
++    try { ipcMain.removeHandler(channel); } catch (error) { /* not registered yet */ }
++  }
++
++  function status() {
++    return manager.status();
++  }
++
++  function showLicenseWindow(currentStatus) {
++    const payload = currentStatus || status();
++    if (licenseWindow && !licenseWindow.isDestroyed()) {
++      licenseWindow.webContents.send('license:update', payload);
++      licenseWindow.focus();
++      return licenseWindow;
++    }
++    licenseWindow = new BrowserWindow({
++      width: 1000,
++      height: 700,
++      minWidth: 860,
++      minHeight: 620,
++      show: false,
++      backgroundColor: '#0B1626',
++      title: `${PRODUCT_NAME} — التفعيل`,
++      icon: path.join(__dirname, '..', '..', 'build', 'icon.png'),
++      webPreferences: {
++        preload: path.join(__dirname, 'license-preload.js'),
++        contextIsolation: true,
++        nodeIntegration: false,
++        sandbox: true,
++      },
++    });
++    licenseWindow.removeMenu();
++    licenseWindow.once('ready-to-show', () => licenseWindow.show());
++    licenseWindow.on('closed', () => { licenseWindow = null; });
++    licenseWindow.loadFile(path.join(__dirname, 'license.html'));
++    licenseWindow.webContents.once('did-finish-load', () => {
++      licenseWindow.webContents.send('license:update', payload);
++    });
++    return licenseWindow;
++  }
++
++  function closeLicenseWindow() {
++    if (licenseWindow && !licenseWindow.isDestroyed()) licenseWindow.destroy();
++    licenseWindow = null;
++  }
++
++  ipcMain.handle('license:status', () => status());
++
++  ipcMain.handle('license:activate', (event, keyText) => {
++    const result = manager.activate(keyText);
++    if (!result.ok) {
++      return { ok: false, code: result.code, message: result.message };
++    }
++    const next = status();
++    closeLicenseWindow();
++    if (!unlocked) {
++      unlocked = true;
++      mainWindow = onUnlocked(next);
++    } else if (mainWindow && !mainWindow.isDestroyed()) {
++      mainWindow.show();
++    }
++    return { ok: true, code: next.code, message: next.message, status: next };
++  });
++
++  ipcMain.handle('license:quit', () => { if (app) app.quit(); });
++  ipcMain.handle('license:openFolder', () => { if (dataDir) shell.openPath(dataDir); });
++
++  function start() {
++    const current = status();
++    if (current.ok) {
++      unlocked = true;
++      mainWindow = onUnlocked(current);
++    } else {
++      showLicenseWindow(current);
++    }
++    timer = setInterval(() => {
++      const next = status();
++      if (!next.ok && unlocked) {
++        unlocked = false;
++        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
++        mainWindow = null;
++        showLicenseWindow(next);
++      }
++    }, RECHECK_INTERVAL_MS);
++    if (timer.unref) timer.unref();
++    return current;
++  }
++
++  function stop() {
++    if (timer) clearInterval(timer);
++    timer = null;
++    closeLicenseWindow();
++  }
++
++  return { manager, start, stop, status, showLicenseWindow, closeLicenseWindow };
++}
++
++module.exports = { createLicenseGate, sqliteAdapter, PRODUCT, PRODUCT_NAME, BUILD_EPOCH };
+diff --git a/electron/license/license-preload.js b/electron/license/license-preload.js
+new file mode 100644
+index 0000000..48be0b9
+--- /dev/null
++++ b/electron/license/license-preload.js
+@@ -0,0 +1,10 @@
++'use strict';
++const { contextBridge, ipcRenderer } = require('electron');
++
++contextBridge.exposeInMainWorld('miftah', {
++  status: () => ipcRenderer.invoke('license:status'),
++  activate: (key) => ipcRenderer.invoke('license:activate', key),
++  quit: () => ipcRenderer.invoke('license:quit'),
++  openFolder: () => ipcRenderer.invoke('license:openFolder'),
++  onUpdate: (handler) => ipcRenderer.on('license:update', (event, payload) => handler(payload)),
++});
+diff --git a/electron/license/license.html b/electron/license/license.html
+new file mode 100644
+index 0000000..1aeac9c
+--- /dev/null
++++ b/electron/license/license.html
+@@ -0,0 +1,242 @@
++<!doctype html>
++<html lang="ar" dir="rtl">
++<head>
++<meta charset="utf-8" />
++<title>نبض — تفعيل النسخة</title>
++<style>
++  :root {
++    --bg: #0B1626;
++    --card: #101F33;
++    --card-2: #0E1B2C;
++    --line: rgba(255,255,255,.08);
++    --text: #EAF2FF;
++    --muted: #8FA6C2;
++    --primary: #2E8BFF;
++    --primary-2: #1D6FE0;
++    --ok: #2ED3A6;
++    --warn: #F2B33D;
++    --err: #FF6B6B;
++  }
++  * { box-sizing: border-box; }
++  html, body { height: 100%; margin: 0; }
++  body {
++    background:
++      radial-gradient(1100px 600px at 80% -10%, rgba(46,139,255,.18), transparent 60%),
++      radial-gradient(900px 500px at 0% 110%, rgba(46,211,166,.12), transparent 55%),
++      var(--bg);
++    color: var(--text);
++    font-family: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, system-ui, sans-serif;
++    display: flex; align-items: center; justify-content: center;
++    padding: 32px;
++  }
++  .card {
++    width: 100%; max-width: 680px;
++    background: linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,0)) , var(--card);
++    border: 1px solid var(--line);
++    border-radius: 22px;
++    padding: 30px 32px 26px;
++    box-shadow: 0 30px 70px rgba(0,0,0,.45);
++  }
++  .head { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
++  .logo {
++    width: 46px; height: 46px; border-radius: 14px;
++    background: linear-gradient(140deg, var(--primary), #7B5BFF);
++    display: grid; place-items: center; font-weight: 700; font-size: 18px;
++    box-shadow: 0 8px 24px rgba(46,139,255,.35);
++  }
++  .head h1 { font-size: 19px; margin: 0 0 3px; font-weight: 700; }
++  .head p { margin: 0; font-size: 12.5px; color: var(--muted); }
++  .status {
++    display: flex; gap: 14px; align-items: flex-start;
++    background: var(--card-2);
++    border: 1px solid var(--line);
++    border-radius: 16px; padding: 16px 18px; margin-bottom: 18px;
++  }
++  .status .dot {
++    width: 12px; height: 12px; border-radius: 50%; margin-top: 5px; flex: none;
++    background: var(--err); box-shadow: 0 0 0 5px rgba(255,107,107,.12);
++  }
++  .status.ok .dot { background: var(--ok); box-shadow: 0 0 0 5px rgba(46,211,166,.14); }
++  .status.warn .dot { background: var(--warn); box-shadow: 0 0 0 5px rgba(242,179,61,.14); }
++  .status h2 { font-size: 15px; margin: 0 0 5px; font-weight: 600; }
++  .status p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.7; }
++  .meta { margin: 0 0 18px; font-size: 12.5px; color: var(--muted); line-height: 1.9; }
++  .meta b { color: var(--text); font-weight: 600; }
++  .hwid {
++    display: flex; gap: 10px; align-items: center;
++    background: #0A1524; border: 1px dashed rgba(46,139,255,.35);
++    border-radius: 14px; padding: 12px 14px; margin-bottom: 20px;
++  }
++  .hwid .label { font-size: 12px; color: var(--muted); flex: none; }
++  .hwid code {
++    font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
++    font-size: 15px; letter-spacing: 1.5px; color: #CFE2FF; direction: ltr;
++    flex: 1; text-align: left;
++  }
++  label { display: block; font-size: 13px; margin-bottom: 8px; color: #C8D8EE; }
++  textarea {
++    width: 100%; min-height: 96px; resize: vertical;
++    background: #0A1524; color: #DDE9FF;
++    border: 1px solid rgba(255,255,255,.12); border-radius: 14px;
++    padding: 13px 14px; font-family: ui-monospace, Consolas, monospace;
++    font-size: 12.5px; line-height: 1.6; direction: ltr; text-align: left;
++    outline: none;
++  }
++  textarea:focus { border-color: rgba(46,139,255,.6); box-shadow: 0 0 0 3px rgba(46,139,255,.15); }
++  .row { display: flex; gap: 10px; margin-top: 16px; }
++  button {
++    font-family: inherit; font-size: 14px; font-weight: 600;
++    border-radius: 13px; padding: 12px 20px; border: 1px solid transparent;
++    cursor: pointer; transition: .15s ease;
++  }
++  .primary { background: linear-gradient(180deg, var(--primary), var(--primary-2)); color: #fff; flex: 1; }
++  .primary:hover { filter: brightness(1.06); }
++  .primary:disabled { opacity: .6; cursor: default; }
++  .ghost { background: rgba(255,255,255,.05); color: #C8D8EE; border-color: var(--line); }
++  .ghost:hover { background: rgba(255,255,255,.09); }
++  .small { padding: 8px 14px; font-size: 12.5px; border-radius: 11px; }
++  .feedback { margin-top: 14px; font-size: 13px; min-height: 20px; line-height: 1.7; }
++  .feedback.err { color: var(--err); }
++  .feedback.ok { color: var(--ok); }
++  .foot { margin-top: 20px; display: flex; justify-content: space-between; font-size: 11.5px; color: #6C82A0; }
++  .hidden { display: none !important; }
++</style>
++</head>
++<body>
++  <div class="card">
++    <div class="head">
++      <div class="logo">نبض</div>
++      <div>
++        <h1>تفعيل نسخة نبض</h1>
++        <p>إدارة العيادة — نسخة أوفلاين</p>
++      </div>
++    </div>
++
++    <div class="status" id="statusBox">
++      <div class="dot"></div>
++      <div>
++        <h2 id="statusTitle">جارٍ التحقق من الترخيص…</h2>
++        <p id="statusText"></p>
++      </div>
++    </div>
++
++    <div class="meta" id="meta"></div>
++
++    <div class="hwid">
++      <span class="label">رقم الجهاز</span>
++      <code id="hwid">—</code>
++      <button class="ghost small" id="copyBtn">نسخ</button>
++    </div>
++
++    <label for="keyInput">مفتاح التفعيل</label>
++    <textarea id="keyInput" placeholder="الصق المفتاح هنا (يبدأ بـ MFT1.…)" spellcheck="false"></textarea>
++
++    <div class="row">
++      <button class="primary" id="activateBtn">تفعيل النسخة</button>
++      <button class="ghost" id="quitBtn">إغلاق</button>
++    </div>
++
++    <div class="feedback" id="feedback"></div>
++
++    <div class="foot">
++      <span>المنتج: nabd-clinic</span>
++      <span id="footHwid"></span>
++    </div>
++  </div>
++
++<script>
++  const els = {
++    box: document.getElementById('statusBox'),
++    title: document.getElementById('statusTitle'),
++    text: document.getElementById('statusText'),
++    meta: document.getElementById('meta'),
++    hwid: document.getElementById('hwid'),
++    copy: document.getElementById('copyBtn'),
++    input: document.getElementById('keyInput'),
++    activate: document.getElementById('activateBtn'),
++    quit: document.getElementById('quitBtn'),
++    feedback: document.getElementById('feedback'),
++    footHwid: document.getElementById('footHwid'),
++  };
++
++  let currentHwid = '';
++
++  function formatDate(unix) {
++    if (!unix) return '—';
++    return new Date(unix * 1000).toISOString().slice(0, 10);
++  }
++
++  function render(status) {
++    if (!status) return;
++    currentHwid = status.hwid || '';
++    els.hwid.textContent = currentHwid || '—';
++    els.footHwid.textContent = currentHwid ? 'HWID ' + currentHwid : '';
++
++    const licensed = status.ok;
++    els.box.classList.toggle('ok', licensed && status.code === 'OK');
++    els.box.classList.toggle('warn', licensed && status.code === 'OK_WARN_EXPIRING');
++
++    els.title.textContent = licensed
++      ? (status.code === 'OK_WARN_EXPIRING' ? 'الترخيص ساري — قرب ينتهي' : 'الترخيص ساري')
++      : 'النسخة غير مفعّلة';
++    els.text.textContent = status.message || '';
++
++    if (licensed) {
++      const rows = [];
++      if (status.client) rows.push('العميل: <b>' + status.client + '</b>');
++      if (status.expiresAt) rows.push('ينتهي في: <b>' + formatDate(status.expiresAt) + '</b>');
++      if (status.daysLeft !== null && status.daysLeft !== undefined) rows.push('باقي: <b>' + status.daysLeft + ' يوم</b>');
++      if (status.edition) rows.push('الإصدار: <b>' + status.edition + '</b>');
++      els.meta.innerHTML = rows.join(' &nbsp;•&nbsp; ');
++      els.input.classList.add('hidden');
++      els.activate.textContent = 'متابعة';
++      els.activate.disabled = false;
++    } else {
++      els.meta.innerHTML = '';
++      els.input.classList.remove('hidden');
++      els.activate.textContent = 'تفعيل النسخة';
++    }
++  }
++
++  function setFeedback(text, kind) {
++    els.feedback.textContent = text || '';
++    els.feedback.className = 'feedback' + (kind ? ' ' + kind : '');
++  }
++
++  els.copy.addEventListener('click', async () => {
++    try {
++      await navigator.clipboard.writeText(currentHwid);
++      setFeedback('تم نسخ رقم الجهاز. ابعته للمطوّر عشان يبعتلك المفتاح.', 'ok');
++    } catch (error) {
++      setFeedback('مش قادر أنسخ — اكتب الرقم بإيدك: ' + currentHwid, 'err');
++    }
++  });
++
++  els.activate.addEventListener('click', async () => {
++    const value = els.input.value.trim();
++    if (!value) {
++      setFeedback('الصق المفتاح الأول.', 'err');
++      return;
++    }
++    els.activate.disabled = true;
++    setFeedback('جارٍ التحقق…', '');
++    try {
++      const result = await window.miftah.activate(value);
++      if (result && result.ok) {
++        setFeedback('تم التفعيل. البرنامج هيفتح دلوقتي.', 'ok');
++        render(result.status);
++      } else {
++        setFeedback((result && result.message) || 'المفتاح غير صالح.', 'err');
++      }
++    } catch (error) {
++      setFeedback('حصل خطأ غير متوقع: ' + (error && error.message ? error.message : error), 'err');
++    }
++    els.activate.disabled = false;
++  });
++
++  els.quit.addEventListener('click', () => window.miftah.quit());
++  window.miftah.onUpdate(render);
++  window.miftah.status().then(render).catch(() => {});
++</script>
++</body>
++</html>
+diff --git a/electron/license/public_key.pem b/electron/license/public_key.pem
+new file mode 100644
+index 0000000..d3c96ef
+--- /dev/null
++++ b/electron/license/public_key.pem
+@@ -0,0 +1,3 @@
++-----BEGIN PUBLIC KEY-----
++MCowBQYDK2VwAyEAPLedOdnnaV1r3KjuNgLUClD8Vt8dLxB2FBVu4BVe2Tc=
++-----END PUBLIC KEY-----
+diff --git a/electron/license/state-store.js b/electron/license/state-store.js
+new file mode 100644
+index 0000000..f0e51c3
+--- /dev/null
++++ b/electron/license/state-store.js
+@@ -0,0 +1,36 @@
++'use strict';
++/*
++ * SQLite store for the trusted-time record. Kept separate from gate.js so the
++ * same adapter can be exercised without Electron (scripts/license-smoke.js).
++ */
++function sqliteAdapter(db) {
++  if (!db) return null;
++  try {
++    db.exec(`CREATE TABLE IF NOT EXISTS license_state(
++      id INTEGER PRIMARY KEY CHECK (id = 1),
++      value TEXT NOT NULL,
++      updated_at TEXT NOT NULL
++    )`);
++  } catch (error) {
++    return null;
++  }
++  return {
++    read() {
++      try {
++        const row = db.prepare('SELECT value FROM license_state WHERE id = 1').get();
++        return row ? JSON.parse(row.value) : null;
++      } catch (error) {
++        return null;
++      }
++    },
++    write(record) {
++      try {
++        db.prepare(`INSERT INTO license_state (id, value, updated_at) VALUES (1, ?, ?)
++          ON CONFLICT(id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`)
++          .run(JSON.stringify(record), new Date().toISOString());
++      } catch (error) { /* other stores still hold the truth */ }
++    },
++  };
++}
++
++module.exports = { sqliteAdapter };
+diff --git a/electron/main.js b/electron/main.js
+index 1ac6246..bf7e706 100644
+--- a/electron/main.js
++++ b/electron/main.js
+@@ -1,9 +1,10 @@
+ 'use strict';
+ 
+-const { app, BrowserWindow, Menu, shell, dialog } = require('electron');
++const { app, BrowserWindow, Menu, shell, dialog, ipcMain } = require('electron');
+ const path = require('path');
+ const fs = require('fs');
+-const { openDatabase, closeDatabase } = require('./db');
++const { openDatabase, getDb, closeDatabase } = require('./db');
++const { createLicenseGate } = require('./license/gate');
+ const { registerIpc } = require('./ipc');
+ 
+ app.setName('Nabd Clinic');
+@@ -45,6 +46,7 @@ function buildMenu() {
+       label: 'مساعدة',
+       submenu: [
+         { label: 'مجلد البيانات', click: () => shell.showItemInFolder(dbFile) },
++        { label: 'حالة الترخيص', click: () => showLicenseStatus() },
+         { label: 'حول نبض', click: () => dialog.showMessageBox({ title: 'نبض', message: `نبض — إدارة العيادة\nالإصدار ${app.getVersion()}`, detail: `قاعدة البيانات: ${dbFile}` }) },
+       ],
+     },
+@@ -52,6 +54,20 @@ function buildMenu() {
+   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+ }
+ 
++let licenseGate = null;
++
++function showLicenseStatus() {
++  if (!licenseGate) return;
++  const status = licenseGate.status();
++  if (!status.ok) { licenseGate.showLicenseWindow(status); return; }
++  const expires = status.expiresAt ? new Date(status.expiresAt * 1000).toISOString().slice(0, 10) : 'دائم';
++  dialog.showMessageBox({
++    title: 'حالة الترخيص',
++    message: status.code === 'OK_WARN_EXPIRING' ? 'الترخيص ساري — قرب ينتهي' : 'الترخيص ساري',
++    detail: `العميل: ${status.client || '—'}\nينتهي: ${expires}\nباقي: ${status.daysLeft === null ? '—' : status.daysLeft + ' يوم'}\nرقم الجهاز: ${status.hwid}`,
++  });
++}
++
+ function createWindow() {
+   mainWindow = new BrowserWindow({
+     width: 1440,
+@@ -86,6 +102,7 @@ function createWindow() {
+     if (!url.startsWith('file://') && !url.startsWith('http://localhost')) event.preventDefault();
+   });
+   mainWindow.on('closed', () => { mainWindow = null; });
++  return mainWindow;
+ }
+ 
+ const gotLock = app.requestSingleInstanceLock();
+@@ -110,8 +127,22 @@ if (!gotLock) {
+     }
+     registerIpc({ appVersion: app.getVersion(), dataDir });
+     buildMenu();
+-    createWindow();
+-    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
++
++    // License gate: the clinic window opens only with a valid signed key.
++    // Without one the activation window is shown instead.
++    licenseGate = createLicenseGate({
++      app,
++      BrowserWindow,
++      ipcMain,
++      dataDir,
++      db: getDb(),
++      onUnlocked: () => createWindow(),
++    });
++    licenseGate.start();
++
++    app.on('activate', () => {
++      if (BrowserWindow.getAllWindows().length === 0 && licenseGate.status().ok) createWindow();
++    });
+   });
+ 
+   app.on('window-all-closed', () => {
+diff --git a/electron/miftah/clockguard.js b/electron/miftah/clockguard.js
+new file mode 100644
+index 0000000..a2dbfb7
+--- /dev/null
++++ b/electron/miftah/clockguard.js
+@@ -0,0 +1,115 @@
++'use strict';
++/*
++ * Clock rollback guard.
++ *
++ * The app records the latest time it has ever seen in every configured store
++ * (database row, hidden file, Windows registry). On start-up:
++ *   - if the system clock is far behind the recorded time  -> refuse to run
++ *   - if the system clock is before the build date of the app -> refuse to run
++ *   - otherwise the new time is written to every store
++ * Records carry an HMAC so editing a store to move the clock back is detected.
++ */
++const crypto = require('crypto');
++
++const DEFAULT_TOLERANCE_SECONDS = 6 * 3600; // DST / timezone mistakes / CMOS drift
++const MAC_SALT = 'miftah-clock-v1';
++
++function macKey(hwid, product) {
++  return crypto.createHash('sha256').update([MAC_SALT, product, hwid].join('|')).digest();
++}
++
++function sign(record, key) {
++  return crypto.createHmac('sha256', key).update(`${record.t}|${record.n}`).digest('hex').slice(0, 32);
++}
++
++class ClockGuard {
++  constructor(options) {
++    const {
++      hwid, product, stores,
++      toleranceSeconds = DEFAULT_TOLERANCE_SECONDS,
++      buildEpoch = 0, // unix seconds of the app build; defeats "clock set back before first run"
++      now = () => Math.floor(Date.now() / 1000),
++    } = options || {};
++    if (!product) throw new Error('miftah: product code is required');
++    if (!Array.isArray(stores) || stores.length === 0) throw new Error('miftah: at least one state store is required');
++    this.hwid = hwid;
++    this.product = product;
++    this.stores = stores;
++    this.toleranceSeconds = toleranceSeconds;
++    this.buildEpoch = Number(buildEpoch) || 0;
++    this.now = now;
++    this.key = macKey(hwid, product);
++  }
++
++  /** Read every store, keep the newest trustworthy time. */
++  readState() {
++    const valid = [];
++    const tampered = [];
++    for (const store of this.stores) {
++      let record = null;
++      try { record = store.read(); } catch (error) { record = null; }
++      if (!record || typeof record !== 'object') continue;
++      const t = Number(record.t);
++      const n = Number(record.n);
++      if (!Number.isFinite(t) || t <= 0 || !Number.isFinite(n) || n < 0) {
++        tampered.push(store.label);
++        continue;
++      }
++      const expected = sign({ t, n }, this.key);
++      if (String(record.m || '') !== expected) {
++        tampered.push(store.label);
++        continue;
++      }
++      valid.push({ label: store.label, t, n });
++    }
++    const newest = valid.reduce((max, item) => (item.t > max ? item.t : max), 0);
++    const counter = valid.reduce((max, item) => (item.n > max ? item.n : max), 0);
++    return { valid, tampered, lastSeen: newest, counter };
++  }
++
++  /**
++   * Check the clock and advance the record.
++   * @param {number} [at] unix seconds to evaluate (defaults to the real clock)
++   */
++  check(at) {
++    const now = Number.isFinite(at) ? at : this.now();
++    const state = this.readState();
++    const floor = Math.max(state.lastSeen, this.buildEpoch);
++
++    if (state.tampered.length && !state.valid.length && floor > 0) {
++      return {
++        ok: false,
++        code: 'ERR_STATE_TAMPER',
++        lastSeen: state.lastSeen,
++        tampered: state.tampered,
++      };
++    }
++
++    if (floor > 0 && now + this.toleranceSeconds < floor) {
++      return {
++        ok: false,
++        code: 'ERR_CLOCK',
++        lastSeen: state.lastSeen,
++        buildEpoch: this.buildEpoch,
++        driftSeconds: floor - now,
++        tampered: state.tampered,
++      };
++    }
++
++    const next = { t: Math.max(now, state.lastSeen), n: state.counter + 1 };
++    const record = { ...next, m: sign(next, this.key) };
++    for (const store of this.stores) {
++      try { store.write(record); } catch (error) { /* one failing store must not stop the app */ }
++    }
++
++    return {
++      ok: true,
++      code: 'OK',
++      lastSeen: next.t,
++      advanced: next.t > state.lastSeen,
++      tampered: state.tampered,
++    };
++  }
++}
++
++module.exports = { ClockGuard, DEFAULT_TOLERANCE_SECONDS, MAC_SALT };
+diff --git a/electron/miftah/hwid.js b/electron/miftah/hwid.js
+new file mode 100644
+index 0000000..9221248
+--- /dev/null
++++ b/electron/miftah/hwid.js
+@@ -0,0 +1,88 @@
++'use strict';
++/*
++ * Machine fingerprint (HWID).
++ * Built from stable identifiers that survive reboots and app re-installs:
++ *   Windows: HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid + system volume serial
++ *   Linux:   /etc/machine-id (+ /var/lib/dbus/machine-id)
++ *   macOS:   IOPlatformUUID
++ * The raw identifiers are hashed; only a short display code leaves the machine.
++ */
++const crypto = require('crypto');
++const fs = require('fs');
++const os = require('os');
++const { execFileSync } = require('child_process');
++
++const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'; // no I, L, O, U
++
++function run(cmd, args) {
++  try {
++    return execFileSync(cmd, args, { encoding: 'utf8', timeout: 8000, windowsHide: true }).trim();
++  } catch (error) {
++    return '';
++  }
++}
++
++function windowsMachineGuid() {
++  const out = run('reg', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid']);
++  const match = out.match(/MachineGuid\s+REG_SZ\s+([0-9a-fA-F-]{36})/);
++  return match ? match[1] : '';
++}
++
++function windowsVolumeSerial() {
++  const out = run('cmd', ['/c', 'vol', 'C:']);
++  const match = out.match(/([0-9A-F]{4}-[0-9A-F]{4})/);
++  return match ? match[1] : '';
++}
++
++function rawMachineId() {
++  const parts = [];
++  if (process.platform === 'win32') {
++    parts.push(windowsMachineGuid());
++    parts.push(windowsVolumeSerial());
++    parts.push(os.hostname());
++  } else if (process.platform === 'darwin') {
++    const out = run('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice']);
++    const match = out.match(/IOPlatformUUID"\s*=\s*"([^"]+)"/);
++    parts.push(match ? match[1] : '');
++    parts.push(os.hostname());
++  } else {
++    for (const file of ['/etc/machine-id', '/var/lib/dbus/machine-id']) {
++      try { parts.push(fs.readFileSync(file, 'utf8').trim()); break; } catch (error) { /* next */ }
++    }
++    parts.push(os.hostname());
++  }
++  const joined = parts.filter(Boolean).join('|');
++  if (!joined) throw new Error('miftah: no stable machine identifier found');
++  return joined;
++}
++
++function base32(bytes, length) {
++  let bits = 0;
++  let value = 0;
++  let out = '';
++  for (const byte of bytes) {
++    value = (value << 8) | byte;
++    bits += 8;
++    while (bits >= 5 && out.length < length) {
++      out += CROCKFORD[(value >>> (bits - 5)) & 31];
++      bits -= 5;
++    }
++  }
++  return out;
++}
++
++/** HWID for this machine, e.g. 7K3M-9QX2-4BZ8-ND5T */
++function getHwid(rawSource) {
++  const raw = rawSource || rawMachineId();
++  const digest = crypto.createHash('sha256').update('miftah-hwid-v1|' + raw).digest();
++  const code = base32(digest, 16);
++  return [code.slice(0, 4), code.slice(4, 8), code.slice(8, 12), code.slice(12, 16)].join('-');
++}
++
++/** Compare two HWIDs ignoring case, separators and pasted spaces. */
++function sameHwid(a, b) {
++  const norm = (value) => String(value || '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
++  return norm(a) !== '' && norm(a) === norm(b);
++}
++
++module.exports = { getHwid, sameHwid, rawMachineId };
+diff --git a/electron/miftah/index.js b/electron/miftah/index.js
+new file mode 100644
+index 0000000..3d024a0
+--- /dev/null
++++ b/electron/miftah/index.js
+@@ -0,0 +1,16 @@
++'use strict';
++/* Miftah license verification, vendored for Nabd Clinic.
++ * Generated from miftah-license packages/node — customer builds contain the
++ * public key only; signing code stays on the vendor machine. */
++const { Miftah } = require('./manager');
++const { verifyKey, normalizeHwid } = require('./verify');
++const { getHwid, sameHwid } = require('./hwid');
++const { ClockGuard } = require('./clockguard');
++const { FileStore, RegistryStore, DbStore, MemoryStore } = require('./stores');
++const { parseKey } = require('./key');
++const { MESSAGES, message } = require('./messages');
++
++module.exports = {
++  Miftah, verifyKey, normalizeHwid, getHwid, sameHwid, ClockGuard,
++  FileStore, RegistryStore, DbStore, MemoryStore, parseKey, MESSAGES, message,
++};
+diff --git a/electron/miftah/key.js b/electron/miftah/key.js
+new file mode 100644
+index 0000000..0c3cc1e
+--- /dev/null
++++ b/electron/miftah/key.js
+@@ -0,0 +1,42 @@
++'use strict';
++/*
++ * License key text format:
++ *   MFT1.<base64url(payload utf-8 bytes)>.<base64url(64-byte ed25519 signature)>
++ */
++const PREFIX = 'MFT1';
++
++function b64u(buf) {
++  return Buffer.from(buf).toString('base64url').replace(/=+$/, '');
++}
++
++function unb64u(text) {
++  const s = String(text).replace(/-/g, '+').replace(/_/g, '/');
++  const pad = s.length % 4 === 0 ? '' : '='.repeat(4 - (s.length % 4));
++  return Buffer.from(s + pad, 'base64');
++}
++
++function encodeKey(payloadString, signature) {
++  return [PREFIX, b64u(Buffer.from(payloadString, 'utf8')), b64u(signature)].join('.');
++}
++
++/** Split a key as pasted by a customer (whitespace and line wraps tolerated). */
++function parseKey(text) {
++  if (typeof text !== 'string') return { ok: false, reason: 'not_text' };
++  const cleaned = text.replace(/\s+/g, '');
++  if (!cleaned) return { ok: false, reason: 'empty' };
++  const parts = cleaned.split('.');
++  if (parts.length !== 3) return { ok: false, reason: 'parts' };
++  if (parts[0].toUpperCase() !== PREFIX) return { ok: false, reason: 'prefix' };
++  let payloadBytes;
++  let signature;
++  try {
++    payloadBytes = unb64u(parts[1]);
++    signature = unb64u(parts[2]);
++  } catch (error) {
++    return { ok: false, reason: 'base64' };
++  }
++  if (!payloadBytes.length || signature.length !== 64) return { ok: false, reason: 'shape' };
++  return { ok: true, text: cleaned, payloadBytes, signature };
++}
++
++module.exports = { PREFIX, encodeKey, parseKey, b64u, unb64u };
+diff --git a/electron/miftah/manager.js b/electron/miftah/manager.js
+new file mode 100644
+index 0000000..09aa977
+--- /dev/null
++++ b/electron/miftah/manager.js
+@@ -0,0 +1,151 @@
++'use strict';
++/*
++ * The object an Electron app talks to.
++ *
++ *   const license = new Miftah({
++ *     product: 'nabd-clinic',
++ *     publicKeyPem,
++ *     dataDir,            // where license.mft and the hidden state file live
++ *     buildEpoch,         // unix seconds of the release build
++ *     dbAdapter,          // optional { read(), write(record) }
++ *     now: () => Math.floor(Date.now() / 1000),
++ *   });
++ *   const status = license.status();      // { ok, code, message, hwid, daysLeft, ... }
++ *   license.activate(keyText);            // verify + save, returns the new status
++ */
++const fs = require('fs');
++const path = require('path');
++const { verifyKey } = require('./verify');
++const { getHwid } = require('./hwid');
++const { ClockGuard } = require('./clockguard');
++const { FileStore, RegistryStore, DbStore } = require('./stores');
++const { message } = require('./messages');
++const { parseKey } = require('./key');
++
++class Miftah {
++  constructor(options) {
++    const {
++      product, publicKeyPem, dataDir,
++      buildEpoch = 0,
++      dbAdapter = null,
++      now = () => Math.floor(Date.now() / 1000),
++      clockTolerance = 6 * 3600,
++      warnDays = 14,
++      hwid = null,
++    } = options || {};
++    if (!product) throw new Error('miftah: product is required');
++    if (!dataDir) throw new Error('miftah: dataDir is required');
++
++    this.product = product;
++    this.publicKeyPem = publicKeyPem;
++    this.dataDir = dataDir;
++    this.buildEpoch = buildEpoch;
++    this.now = now;
++    this.clockTolerance = clockTolerance;
++    this.warnDays = warnDays;
++    this.hwid = hwid || getHwid();
++    this.licenseFile = path.join(dataDir, 'license.mft');
++    this.stateFile = path.join(dataDir, '.miftah-state');
++
++    const stores = [
++      new FileStore(this.stateFile, 'file'),
++      new RegistryStore(product),
++    ];
++    if (dbAdapter) stores.push(new DbStore(dbAdapter, 'db'));
++    this.guard = new ClockGuard({
++      hwid: this.hwid, product, stores, buildEpoch, now,
++    });
++  }
++
++  readLicenseText() {
++    try {
++      const raw = fs.readFileSync(this.licenseFile, 'utf8').trim();
++      if (!raw) return '';
++      if (raw.startsWith('{')) {
++        try { return String(JSON.parse(raw).key || '').trim(); } catch (error) { return ''; }
++      }
++      return raw;
++    } catch (error) {
++      return '';
++    }
++  }
++
++  saveLicenseText(text) {
++    fs.mkdirSync(this.dataDir, { recursive: true });
++    fs.writeFileSync(this.licenseFile, text.trim(), { mode: 0o600 });
++  }
++
++  /** Verify a key without saving it. */
++  checkKey(keyText) {
++    return verifyKey({
++      key: keyText,
++      publicKey: this.publicKeyPem,
++      product: this.product,
++      hwid: this.hwid,
++      now: this.now(),
++      clockTolerance: this.clockTolerance,
++      warnDays: this.warnDays,
++    });
++  }
++
++  /** Verify and, only if valid, save it for the next start. */
++  activate(keyText) {
++    const text = String(keyText || '').trim();
++    const result = this.checkKey(text);
++    if (!result.ok) return result;
++    this.saveLicenseText(text);
++    return { ...result, saved: true, status: this.status() };
++  }
++
++  /** Full status: clock guard first, then the stored license. */
++  status() {
++    const clock = this.guard.check();
++    const base = {
++      hwid: this.hwid,
++      product: this.product,
++      clock,
++      checkedAt: this.now(),
++    };
++
++    if (!clock.ok) {
++      return {
++        ...base, ok: false, code: clock.code,
++        message: message(clock.code),
++        license: null,
++      };
++    }
++
++    const keyText = this.readLicenseText();
++    if (!keyText) {
++      return { ...base, ok: false, code: 'ERR_NO_KEY', message: message('ERR_NO_KEY'), license: null };
++    }
++
++    const result = this.checkKey(keyText);
++    if (!result.ok) return { ...base, ok: false, code: result.code, message: result.message, license: null };
++
++    return {
++      ...base,
++      ok: true,
++      code: result.code,
++      message: result.message,
++      daysLeft: result.daysLeft,
++      expiresAt: result.expiresAt,
++      client: result.client,
++      edition: result.edition,
++      licenseId: result.licenseId,
++      license: result.payload,
++    };
++  }
++
++  /** Quick boolean for guards: status().ok */
++  isLicensed() {
++    return this.status().ok;
++  }
++
++  /** True when the pasted text looks like a key at all (for UI hints). */
++  static looksLikeKey(text) {
++    return parseKey(text).ok;
++  }
++}
++
++module.exports = { Miftah };
+diff --git a/electron/miftah/messages.js b/electron/miftah/messages.js
+new file mode 100644
+index 0000000..e65e3ef
+--- /dev/null
++++ b/electron/miftah/messages.js
+@@ -0,0 +1,31 @@
++'use strict';
++/*
++ * Status codes and the Arabic text shown to the customer.
++ * Every message says what happened and what to do next.
++ */
++const MESSAGES = {
++  OK: 'الترخيص ساري',
++  OK_WARN_EXPIRING: 'الاشتراك قرب ينتهي — باقي {days} يوم',
++  ERR_NO_KEY: 'مفيش مفتاح تفعيل على الجهاز ده. ابعت رقم الجهاز للمطوّر وهو يبعتلك المفتاح.',
++  ERR_MALFORMED: 'صيغة المفتاح غير صحيحة. تأكد إنك نسخت المفتاح كامل من غير ما ينقص حرف.',
++  ERR_VERSION: 'المفتاح ده بصيغة قديمة مش مدعومة في النسخة الحالية. اطلب مفتاح جديد.',
++  ERR_BAD_SIGNATURE: 'المفتاح غير صالح أو اتعدّل فيه. اطلب مفتاح جديد من المطوّر.',
++  ERR_WRONG_PRODUCT: 'المفتاح ده لنظام تاني ({product}). كل نظام له مفتاحه.',
++  ERR_HWID: 'المفتاح ده مسجّل على جهاز تاني. ابعت رقم الجهاز الحالي للمطوّر.',
++  ERR_EXPIRED: 'انتهى الاشتراك في {date}. جدّد الاشتراك عشان تكمل.',
++  ERR_NOT_YET: 'تاريخ الجهاز أقدم من تاريخ إصدار المفتاح. ظبط التاريخ والوقت.',
++  ERR_CLOCK: 'تاريخ الجهاز رجع لورا. ظبط التاريخ والوقت على الجهاز وبعدها افتح البرنامج.',
++  ERR_STATE_TAMPER: 'بيانات الترخيص على الجهاز اتعدّلت. تواصل مع المطوّر.',
++  ERR_NO_PUBLIC_KEY: 'النسخة دي من البرنامج مش متظبطة للترخيص. تواصل مع المطوّر.',
++  ERR_IO: 'مش قادر أقرا بيانات الترخيص. تواصل مع المطوّر.',
++};
++
++function message(code, params = {}) {
++  let text = MESSAGES[code] || 'خطأ غير معروف في الترخيص.';
++  for (const [key, value] of Object.entries(params)) {
++    text = text.split('{' + key + '}').join(String(value));
++  }
++  return text;
++}
++
++module.exports = { MESSAGES, message };
+diff --git a/electron/miftah/stores.js b/electron/miftah/stores.js
+new file mode 100644
+index 0000000..5fed33a
+--- /dev/null
++++ b/electron/miftah/stores.js
+@@ -0,0 +1,97 @@
++'use strict';
++/*
++ * Where the trusted-time record lives. Several independent stores so that
++ * deleting one does not reset the clock guard.
++ */
++const fs = require('fs');
++const path = require('path');
++const { execFileSync } = require('child_process');
++
++class FileStore {
++  constructor(filePath, label = 'file') {
++    this.filePath = filePath;
++    this.label = label;
++    this.writable = true;
++  }
++
++  read() {
++    try {
++      return JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
++    } catch (error) {
++      return null;
++    }
++  }
++
++  write(record) {
++    const dir = path.dirname(this.filePath);
++    fs.mkdirSync(dir, { recursive: true });
++    const tmp = this.filePath + '.tmp';
++    fs.writeFileSync(tmp, JSON.stringify(record), { mode: 0o600 });
++    fs.renameSync(tmp, this.filePath);
++    if (process.platform === 'win32') {
++      try {
++        execFileSync('attrib', ['+h', '+s', this.filePath], { windowsHide: true, timeout: 4000 });
++      } catch (error) { /* attribute is cosmetic */ }
++    }
++  }
++}
++
++class RegistryStore {
++  constructor(product, root = 'HKCU\\Software\\Miftah') {
++    this.key = root + '\\' + product;
++    this.label = 'registry';
++    this.writable = process.platform === 'win32';
++  }
++
++  read() {
++    if (!this.writable) return null;
++    try {
++      const out = execFileSync('reg', ['query', this.key, '/v', 'state'], {
++        encoding: 'utf8', windowsHide: true, timeout: 5000,
++      });
++      const match = out.match(/state\s+REG_SZ\s+(\{.*\})/);
++      return match ? JSON.parse(match[1]) : null;
++    } catch (error) {
++      return null;
++    }
++  }
++
++  write(record) {
++    if (!this.writable) return;
++    try {
++      execFileSync('reg', ['add', this.key, '/v', 'state', '/t', 'REG_SZ', '/d', JSON.stringify(record), '/f'], {
++        windowsHide: true, timeout: 5000,
++      });
++    } catch (error) { /* keep going: other stores still hold the truth */ }
++  }
++}
++
++/** Adapter for the app's own database, e.g. a SQLite table. */
++class DbStore {
++  constructor(adapter, label = 'db') {
++    this.adapter = adapter; // { read(): object|null, write(record): void }
++    this.label = label;
++    this.writable = Boolean(adapter && adapter.read && adapter.write);
++  }
++
++  read() {
++    try { return this.adapter.read(); } catch (error) { return null; }
++  }
++
++  write(record) {
++    try { this.adapter.write(record); } catch (error) { /* other stores still work */ }
++  }
++}
++
++class MemoryStore {
++  constructor(label = 'memory') {
++    this.label = label;
++    this.value = null;
++    this.writable = true;
++  }
++
++  read() { return this.value ? JSON.parse(JSON.stringify(this.value)) : null; }
++  write(record) { this.value = JSON.parse(JSON.stringify(record)); }
++}
++
++module.exports = { FileStore, RegistryStore, DbStore, MemoryStore };
+diff --git a/electron/miftah/verify.js b/electron/miftah/verify.js
+new file mode 100644
+index 0000000..35cf802
+--- /dev/null
++++ b/electron/miftah/verify.js
+@@ -0,0 +1,114 @@
++'use strict';
++/*
++ * Offline license verification. Pure function: no file system, no clock.
++ * The caller supplies the current time so tests can move it.
++ */
++const crypto = require('crypto');
++const { parseKey } = require('./key');
++const { message } = require('./messages');
++
++const DEFAULT_WARN_DAYS = 14;
++
++function normalizeHwid(value) {
++  return String(value || '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
++}
++
++function publicKeyObject(publicKeyPem) {
++  if (publicKeyPem && typeof publicKeyPem === 'object' && publicKeyPem.type === 'public') return publicKeyPem;
++  return crypto.createPublicKey({ key: publicKeyPem, format: 'pem' });
++}
++
++function fail(code, extra = {}) {
++  return { ok: false, code, message: message(code, extra.params || {}), ...extra };
++}
++
++/**
++ * @param {object} options
++ * @param {string} options.key          license text
++ * @param {string|object} options.publicKey  ed25519 public key (PEM or KeyObject)
++ * @param {string} options.product      product code the app expects
++ * @param {string} options.hwid         this machine's HWID
++ * @param {number} [options.now]        unix seconds (default: real clock)
++ * @param {number} [options.clockTolerance]  seconds the clock may lag behind issuance
++ * @param {number} [options.warnDays]   warn when this many days are left
++ */
++function verifyKey(options) {
++  const {
++    key, publicKey, product, hwid,
++    now = Math.floor(Date.now() / 1000),
++    clockTolerance = 6 * 3600,
++    warnDays = DEFAULT_WARN_DAYS,
++  } = options || {};
++
++  if (!key) return fail('ERR_NO_KEY');
++
++  const parsed = parseKey(key);
++  if (!parsed.ok) return fail('ERR_MALFORMED', { detail: parsed.reason });
++
++  let publicKeyObj;
++  try {
++    publicKeyObj = publicKeyObject(publicKey);
++  } catch (error) {
++    return fail('ERR_NO_PUBLIC_KEY');
++  }
++
++  let signatureValid = false;
++  try {
++    signatureValid = crypto.verify(null, parsed.payloadBytes, publicKeyObj, parsed.signature);
++  } catch (error) {
++    signatureValid = false;
++  }
++  if (!signatureValid) return fail('ERR_BAD_SIGNATURE');
++
++  let payload;
++  try {
++    payload = JSON.parse(parsed.payloadBytes.toString('utf8'));
++  } catch (error) {
++    return fail('ERR_MALFORMED', { detail: 'payload_json' });
++  }
++  if (!payload || typeof payload !== 'object') return fail('ERR_MALFORMED', { detail: 'payload_shape' });
++
++  if (payload.v !== 2) return fail('ERR_VERSION', { payload });
++
++  if (product && String(payload.p) !== String(product)) {
++    return fail('ERR_WRONG_PRODUCT', { payload, params: { product: payload.p } });
++  }
++
++  const floating = String(payload.h || '') === '*';
++  if (!floating && !normalizeHwid(payload.h)) return fail('ERR_MALFORMED', { payload, detail: 'hwid_missing' });
++  if (!floating && !(normalizeHwid(payload.h) === normalizeHwid(hwid))) {
++    return fail('ERR_HWID', { payload });
++  }
++
++  const iat = Number(payload.iat) || 0;
++  const exp = Number(payload.exp) || 0;
++
++  if (iat && now + clockTolerance < iat) {
++    return fail('ERR_NOT_YET', { payload });
++  }
++
++  if (exp > 0 && now > exp) {
++    const date = new Date(exp * 1000).toISOString().slice(0, 10);
++    return fail('ERR_EXPIRED', { payload, params: { date }, expiredAt: exp });
++  }
++
++  const daysLeft = exp > 0 ? Math.max(0, Math.ceil((exp - now) / 86400)) : null;
++  const warn = daysLeft !== null && daysLeft <= warnDays;
++  const code = warn ? 'OK_WARN_EXPIRING' : 'OK';
++
++  return {
++    ok: true,
++    code,
++    message: message(code, { days: daysLeft }),
++    payload,
++    daysLeft,
++    expiresAt: exp || null,
++    client: payload.c || '',
++    edition: payload.ed || '',
++    licenseId: payload.id || '',
++    product: payload.p || '',
++    hwid: payload.h || '',
++  };
++}
++
++module.exports = { verifyKey, normalizeHwid, DEFAULT_WARN_DAYS };
+diff --git a/scripts/license-demo.js b/scripts/license-demo.js
+new file mode 100644
+index 0000000..b660e78
+--- /dev/null
++++ b/scripts/license-demo.js
+@@ -0,0 +1,178 @@
++'use strict';
++/*
++ * Real-app proof for the Miftah license gate.
++ *
++ *   LICENSE_FIXTURES=~/work/miftah/demo/fixtures \
++ *   xvfb-run -a ./node_modules/.bin/electron scripts/license-demo.js
++ *
++ * Every scenario starts from an empty data folder, runs the SAME gate code the
++ * app uses (electron/license/gate.js), captures the window that appears and
++ * records the status code. Screenshots land in docs/license-evidence/.
++ */
++const { app, BrowserWindow, ipcMain } = require('electron');
++const path = require('path');
++const fs = require('fs');
++const os = require('os');
++const { createLicenseGate } = require('../electron/license/gate');
++const { openDatabase, closeDatabase } = require('../electron/db');
++const { seedDemo, isEmpty } = require('../electron/db/seed');
++const { registerIpc } = require('../electron/ipc');
++
++const ROOT = path.join(__dirname, '..');
++const FIXTURES = process.env.LICENSE_FIXTURES || path.join(ROOT, '.license-fixtures');
++const OUT = process.env.LICENSE_EVIDENCE || path.join(ROOT, 'docs', 'license-evidence');
++const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
++
++app.disableHardwareAcceleration();
++// The demo opens and closes windows per scenario; keep the process alive.
++app.on('window-all-closed', () => {});
++fs.mkdirSync(OUT, { recursive: true });
++
++function readFixture(name) {
++  const file = path.join(FIXTURES, name.endsWith('.mft') ? name : name + '.mft');
++  return JSON.parse(fs.readFileSync(file, 'utf8')).key;
++}
++
++function createMainWindow() {
++  const win = new BrowserWindow({
++    width: 1440,
++    height: 900,
++    show: false,
++    backgroundColor: '#F3F5FA',
++    webPreferences: {
++      preload: path.join(ROOT, 'electron', 'preload.js'),
++      contextIsolation: true,
++      nodeIntegration: false,
++      sandbox: true,
++    },
++  });
++  win.loadFile(path.join(ROOT, 'dist', 'index.html'));
++  return win;
++}
++
++async function capture(win, file) {
++  if (win.webContents.isLoading()) {
++    await new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
++  }
++  await sleep(1400);
++  const image = await win.webContents.capturePage();
++  fs.writeFileSync(path.join(OUT, file), image.toPNG());
++}
++
++async function readLicenseUi(win) {
++  return win.webContents.executeJavaScript(`(() => ({
++    title: document.getElementById('statusTitle').textContent,
++    text: document.getElementById('statusText').textContent,
++    hwid: document.getElementById('hwid').textContent,
++  }))()`);
++}
++
++const SCENARIOS = [
++  { name: 'no_key', fixture: null, expect: 'ERR_NO_KEY', licenseShot: '01-license-no-key.png' },
++  { name: 'activate_valid', fixture: null, activateWith: 'valid.mft', expect: 'OK',
++    licenseShot: '02-license-before-activation.png', appShot: '02-app-unlocked.png', seed: true },
++  { name: 'expired', fixture: 'expired.mft', expect: 'ERR_EXPIRED', licenseShot: '03-license-expired.png' },
++  { name: 'tampered', fixture: 'tampered.mft', expect: 'ERR_BAD_SIGNATURE', licenseShot: '04-license-tampered.png' },
++  { name: 'other_machine', fixture: 'other-machine.mft', expect: 'ERR_HWID', licenseShot: '05-license-other-machine.png' },
++  { name: 'wrong_product', fixture: 'wrong-product.mft', expect: 'ERR_WRONG_PRODUCT', licenseShot: '06-license-wrong-product.png' },
++  { name: 'clock_rollback', fixture: 'valid.mft', advanceDays: 60, expect: 'ERR_CLOCK', licenseShot: '07-license-clock-rollback.png' },
++  { name: 'state_file_deleted', fixture: 'valid.mft', deleteStateFile: true, expect: 'OK',
++    appShot: '08-app-unlocked-state-file-deleted.png', seed: true },
++  { name: 'expiring_soon', fixture: 'expiring.mft', expect: 'OK_WARN_EXPIRING',
++    appShot: '09-app-unlocked-expiring.png', seed: true },
++];
++
++async function runScenario(scenario) {
++  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nabd-license-'));
++  closeDatabase();
++  const db = openDatabase(path.join(dir, 'clinic.db'));
++  if (scenario.seed && isEmpty(db)) seedDemo(db, { patients: 30, historyDays: 14, futureDays: 5 });
++  if (scenario.fixture) fs.writeFileSync(path.join(dir, 'license.mft'), readFixture(scenario.fixture));
++
++  let mainWindow = null;
++  const gate = createLicenseGate({
++    app,
++    BrowserWindow,
++    ipcMain,
++    dataDir: dir,
++    db,
++    onUnlocked: () => { mainWindow = createMainWindow(); return mainWindow; },
++  });
++
++  // Two scenarios need history written before the app "starts": a run 60 days
++  // in the future (then the clock goes back), and a deleted hidden state file.
++  if (scenario.advanceDays) gate.manager.guard.check(gate.manager.now() + scenario.advanceDays * 86400);
++  if (scenario.deleteStateFile) {
++    gate.manager.guard.check(gate.manager.now());
++    fs.rmSync(path.join(dir, '.miftah-state'), { force: true });
++  }
++
++  const status = gate.start();
++  const result = {
++    scenario: scenario.name,
++    expected: scenario.expect,
++    actual: status.code,
++    message: status.message,
++    hwid: status.hwid,
++  };
++
++  const licenseWin = BrowserWindow.getAllWindows().find((win) => win !== mainWindow);
++  if (licenseWin) {
++    await sleep(900);
++    result.ui = await readLicenseUi(licenseWin);
++    if (scenario.licenseShot) await capture(licenseWin, scenario.licenseShot);
++
++    if (scenario.activateWith) {
++      const key = readFixture(scenario.activateWith);
++      await licenseWin.webContents.executeJavaScript(`(() => {
++        document.getElementById('keyInput').value = ${JSON.stringify(key)};
++        document.getElementById('activateBtn').click();
++      })()`);
++      await sleep(1800);
++      const after = gate.status();
++      result.afterActivation = after.code;
++      result.client = after.client;
++      result.daysLeft = after.daysLeft;
++    }
++  }
++
++  if (scenario.appShot) {
++    if (!mainWindow || mainWindow.isDestroyed()) {
++      result.mainWindowOpen = false;
++    } else {
++      result.mainWindowOpen = true;
++      await capture(mainWindow, scenario.appShot);
++    }
++  }
++
++  result.passed = (result.afterActivation || result.actual) === scenario.expect
++    && (!scenario.appShot || result.mainWindowOpen === true);
++
++  gate.stop();
++  for (const item of BrowserWindow.getAllWindows()) item.destroy();
++  closeDatabase();
++  fs.rmSync(dir, { recursive: true, force: true });
++  return result;
++}
++
++app.whenReady().then(async () => {
++  registerIpc({ appVersion: app.getVersion(), dataDir: path.join(ROOT, '.data') });
++  const results = [];
++  for (const scenario of SCENARIOS) {
++    try {
++      const result = await runScenario(scenario);
++      results.push(result);
++      console.log(`${result.passed ? 'PASS' : 'FAIL'}  ${result.scenario.padEnd(20)} expected=${result.expected.padEnd(20)} actual=${result.actual}${result.afterActivation ? ' after=' + result.afterActivation : ''}`);
++    } catch (error) {
++      results.push({ scenario: scenario.name, error: String((error && error.stack) || error), passed: false });
++      console.log(`ERROR ${scenario.name}: ${error && error.message}`);
++    }
++  }
++  fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify({ ranAt: new Date().toISOString(), hwid: results[0] && results[0].hwid, results }, null, 2) + '\n');
++  const passed = results.filter((item) => item.passed).length;
++  console.log(`\n${passed}/${results.length} scenarios passed`);
++  app.exit(passed === results.length ? 0 : 1);
++}).catch((error) => {
++  console.error('demo failed', error);
++  app.exit(1);
++});
+diff --git a/scripts/license-smoke.js b/scripts/license-smoke.js
+new file mode 100644
+index 0000000..a18da69
+--- /dev/null
++++ b/scripts/license-smoke.js
+@@ -0,0 +1,129 @@
++'use strict';
++/*
++ * Integration test for the license layer inside Nabd Clinic, without Electron.
++ *   node scripts/license-smoke.js
++ * Uses the app's real database, the real SQLite state adapter and the vendored
++ * Miftah library, with license files produced by demo/make-fixtures.js.
++ */
++const path = require('path');
++const fs = require('fs');
++const os = require('os');
++const assert = require('assert');
++
++const { openDatabase, closeDatabase } = require('../electron/db');
++const { sqliteAdapter } = require('../electron/license/state-store');
++const { Miftah } = require('../electron/miftah');
++const { BUILD_EPOCH, PRODUCT } = require('../electron/license/config');
++
++const FIXTURES = process.env.LICENSE_FIXTURES || path.join(__dirname, '..', '.license-fixtures');
++const PUBLIC_KEY = fs.readFileSync(path.join(__dirname, '..', 'electron', 'license', 'public_key.pem'), 'utf8');
++
++function key(name) {
++  return JSON.parse(fs.readFileSync(path.join(FIXTURES, name + '.mft'), 'utf8')).key;
++}
++
++function newManager(dir, now) {
++  closeDatabase();
++  const db = openDatabase(path.join(dir, 'clinic.db'));
++  const options = {
++    product: PRODUCT,
++    publicKeyPem: PUBLIC_KEY,
++    dataDir: dir,
++    buildEpoch: BUILD_EPOCH,
++    dbAdapter: sqliteAdapter(db),
++  };
++  if (now) options.now = () => now;
++  return new Miftah(options);
++}
++
++let passed = 0;
++function ok(label, fn) {
++  fn();
++  passed += 1;
++  console.log('  OK', label);
++}
++
++const now = Math.floor(Date.now() / 1000);
++const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nabd-license-smoke-'));
++
++console.log('License smoke test (real DB, real adapter)');
++
++ok('fresh install is locked and shows the machine id', () => {
++  const app = newManager(dir);
++  const status = app.status();
++  assert.equal(status.ok, false);
++  assert.equal(status.code, 'ERR_NO_KEY');
++  assert.match(status.hwid, /^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
++});
++
++ok('valid key activates the app', () => {
++  const app = newManager(dir);
++  const result = app.activate(key('valid'));
++  assert.equal(result.ok, true);
++  assert.equal(app.status().code, 'OK');
++});
++
++ok('license_state row is written to the clinic database', () => {
++  closeDatabase();
++  const db = openDatabase(path.join(dir, 'clinic.db'));
++  const row = db.prepare('SELECT value FROM license_state WHERE id = 1').get();
++  assert.ok(row && row.value);
++  assert.ok(JSON.parse(row.value).t > 0);
++});
++
++ok('the license survives a restart', () => {
++  const app = newManager(dir);
++  assert.equal(app.status().ok, true);
++  assert.equal(app.status().client, 'عيادة النور');
++});
++
++ok('expired license is refused', () => {
++  const expiredDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nabd-license-exp-'));
++  const app = newManager(expiredDir);
++  fs.writeFileSync(path.join(expiredDir, 'license.mft'), key('expired'));
++  const status = app.status();
++  assert.equal(status.code, 'ERR_EXPIRED');
++  fs.rmSync(expiredDir, { recursive: true, force: true });
++});
++
++ok('clock rolled back 20 days is refused even with a valid license', () => {
++  // run 40 days in the future first, then come back to today
++  const future = newManager(dir, now + 40 * 86400);
++  assert.equal(future.status().ok, true);
++  const rolled = newManager(dir, now - 20 * 86400);
++  assert.equal(rolled.status().code, 'ERR_CLOCK');
++});
++
++ok('deleting the hidden file does not reset the guard (DB store holds it)', () => {
++  fs.rmSync(path.join(dir, '.miftah-state'), { force: true });
++  const rolled = newManager(dir, now - 20 * 86400);
++  assert.equal(rolled.status().code, 'ERR_CLOCK');
++});
++
++ok('tampered key is refused', () => {
++  const tamperedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nabd-license-tam-'));
++  fs.writeFileSync(path.join(tamperedDir, 'license.mft'), key('tampered'));
++  const status = newManager(tamperedDir).status();
++  assert.equal(status.code, 'ERR_BAD_SIGNATURE');
++  fs.rmSync(tamperedDir, { recursive: true, force: true });
++});
++
++ok('a key for another machine is refused', () => {
++  const otherDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nabd-license-hwid-'));
++  fs.writeFileSync(path.join(otherDir, 'license.mft'), key('other-machine'));
++  const status = newManager(otherDir).status();
++  assert.equal(status.code, 'ERR_HWID');
++  fs.rmSync(otherDir, { recursive: true, force: true });
++});
++
++ok('a key for another product is refused', () => {
++  const wrongDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nabd-license-prod-'));
++  fs.writeFileSync(path.join(wrongDir, 'license.mft'), key('wrong-product'));
++  const status = newManager(wrongDir).status();
++  assert.equal(status.code, 'ERR_WRONG_PRODUCT');
++  fs.rmSync(wrongDir, { recursive: true, force: true });
++});
++
++closeDatabase();
++fs.rmSync(dir, { recursive: true, force: true });
++console.log(`\n${passed} checks passed`);

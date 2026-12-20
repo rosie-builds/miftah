@@ -1,0 +1,1520 @@
+diff --git a/.github/workflows/build-all.yml b/.github/workflows/build-all.yml
+new file mode 100644
+index 0000000..3fbd49a
+--- /dev/null
++++ b/.github/workflows/build-all.yml
+@@ -0,0 +1,97 @@
++name: Build vendor dashboard (Windows + Android + Linux)
++
++on:
++  push:
++    branches: [main, master]
++    tags: ['v*']
++  workflow_dispatch:
++
++jobs:
++  android:
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++      - uses: actions/setup-java@v4
++        with:
++          distribution: temurin
++          java-version: '17'
++      - uses: subosito/flutter-action@v2
++        with:
++          flutter-version: '3.24.5'
++          channel: stable
++          cache: true
++      - name: Prepare Android folder
++        run: |
++          mkdir -p /tmp/our_files
++          cp android/app/src/main/AndroidManifest.xml /tmp/our_files/AndroidManifest.xml
++          cp android/app/build.gradle                 /tmp/our_files/app_build.gradle
++          cp android/build.gradle                     /tmp/our_files/root_build.gradle
++          cp android/gradle.properties                /tmp/our_files/gradle.properties
++          cp android/settings.gradle                  /tmp/our_files/settings.gradle
++          cp -r android/app/src/main/res              /tmp/our_files/res || true
++          flutter create --project-name vendor_dashboard --org com.vendor /tmp/scaffold
++          rm -rf android
++          cp -r /tmp/scaffold/android .
++          chmod +x android/gradlew
++          cp /tmp/our_files/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
++          cp /tmp/our_files/app_build.gradle    android/app/build.gradle
++          cp /tmp/our_files/root_build.gradle   android/build.gradle
++          cp /tmp/our_files/gradle.properties   android/gradle.properties
++          cp /tmp/our_files/settings.gradle     android/settings.gradle
++          cp -r /tmp/our_files/res              android/app/src/main/res
++      - run: flutter pub get
++      - run: flutter analyze || true
++      - run: flutter test
++      - run: dart run flutter_launcher_icons || echo "icons skipped"
++      - run: flutter build apk --release
++      - uses: actions/upload-artifact@v4
++        with:
++          name: vendor-dashboard-android
++          path: build/app/outputs/flutter-apk/app-release.apk
++          if-no-files-found: error
++
++  windows:
++    runs-on: windows-latest
++    steps:
++      - uses: actions/checkout@v4
++      - uses: subosito/flutter-action@v2
++        with:
++          flutter-version: '3.24.5'
++          channel: stable
++          cache: true
++      - run: flutter config --enable-windows-desktop
++      - run: flutter create --platforms=windows --project-name vendor_dashboard .
++      - run: flutter pub get
++      - run: flutter test
++      - run: flutter build windows --release
++      - name: Zip the build
++        shell: pwsh
++        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath vendor-dashboard-windows.zip
++      - uses: actions/upload-artifact@v4
++        with:
++          name: vendor-dashboard-windows
++          path: vendor-dashboard-windows.zip
++          if-no-files-found: error
++
++  linux:
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++      - run: sudo apt-get update && sudo apt-get install -y ninja-build libgtk-3-dev
++      - uses: subosito/flutter-action@v2
++        with:
++          flutter-version: '3.24.5'
++          channel: stable
++          cache: true
++      - run: flutter config --enable-linux-desktop
++      - run: flutter create --platforms=linux --project-name vendor_dashboard .
++      - run: flutter pub get
++      - run: flutter test
++      - run: flutter build linux --release
++      - name: Tar the build
++        run: tar -czf vendor-dashboard-linux.tar.gz -C build/linux/x64/release bundle
++      - uses: actions/upload-artifact@v4
++        with:
++          name: vendor-dashboard-linux
++          path: vendor-dashboard-linux.tar.gz
++          if-no-files-found: error
+diff --git a/lib/models/models.dart b/lib/models/models.dart
+index 61a70df..eeb8779 100644
+--- a/lib/models/models.dart
++++ b/lib/models/models.dart
+@@ -9,8 +9,11 @@ class SystemModel {
+   final List<SystemVersion> versions;
+   final DateTime     createdAt;
+   final String?      iconBase64;
+-  final LicenseType  licenseType;  // hmac أو ecdsa
+-  final String?      hmacSecret;  // للـ HMAC فقط
++  final LicenseType  licenseType;  // ed25519 (الموحّد) أو ecdsa أو hmac
++  final String?      hmacSecret;   // للـ HMAC فقط
++  final String?      edPrivateEnc; // بذرة المفتاح الرئيسي مشفّرة (MFENC1:...)
++  final String?      edPublicPem;  // المفتاح العام اللي بيتحط في البرنامج
++  final String       productCode;  // كود المنتج جوه المفتاح (مثال: nabd-clinic)
+ 
+   SystemModel({
+     this.id,
+@@ -22,11 +25,20 @@ class SystemModel {
+     this.iconBase64,
+     this.licenseType = LicenseType.ecdsa,
+     this.hmacSecret,
++    this.edPrivateEnc,
++    this.edPublicPem,
++    this.productCode = '',
+   });
+ 
+   /// هل السيستم ده HMAC؟
+   bool get isHmac => licenseType == LicenseType.hmac;
+ 
++  /// هل السيستم ده بالنظام الموحّد (Ed25519)؟
++  bool get isEd25519 => licenseType == LicenseType.ed25519;
++
++  /// جاهز لتوليد مفاتيح Ed25519؟
++  bool get edReady => isEd25519 && (edPrivateEnc ?? '').isNotEmpty && productCode.isNotEmpty;
++
+   Map<String, dynamic> toMap() => {
+     'id':               id,
+     'name':             name,
+@@ -35,10 +47,21 @@ class SystemModel {
+     'versions_json':    jsonEncode(versions.map((v) => v.toMap()).toList()),
+     'created_at':       createdAt.toIso8601String(),
+     'icon_base64':      iconBase64,
+-    'license_type':     licenseType == LicenseType.hmac ? 'hmac' : 'ecdsa',
++    'license_type':     _licenseTypeName(licenseType),
+     'hmac_secret':      hmacSecret,
++    'ed_private_enc':   edPrivateEnc,
++    'ed_public_pem':    edPublicPem,
++    'product_code':     productCode,
+   };
+ 
++  static String _licenseTypeName(LicenseType type) {
++    switch (type) {
++      case LicenseType.hmac:    return 'hmac';
++      case LicenseType.ed25519: return 'ed25519';
++      case LicenseType.ecdsa:   return 'ecdsa';
++    }
++  }
++
+   factory SystemModel.fromMap(Map<String, dynamic> m) {
+     List<SystemVersion> vers = [];
+     try {
+@@ -46,6 +69,9 @@ class SystemModel {
+       vers = raw.map((e) => SystemVersion.fromMap(e as Map<String, dynamic>)).toList();
+     } catch (_) {}
+     final typeStr = m['license_type'] as String? ?? 'ecdsa';
++    final type = typeStr == 'hmac'
++        ? LicenseType.hmac
++        : (typeStr == 'ed25519' ? LicenseType.ed25519 : LicenseType.ecdsa);
+     return SystemModel(
+       id:               m['id'] as int?,
+       name:             m['name'] as String,
+@@ -54,8 +80,11 @@ class SystemModel {
+       versions:         vers,
+       createdAt:        DateTime.parse(m['created_at'] as String),
+       iconBase64:       m['icon_base64'] as String?,
+-      licenseType:      typeStr == 'hmac' ? LicenseType.hmac : LicenseType.ecdsa,
++      licenseType:      type,
+       hmacSecret:       m['hmac_secret'] as String?,
++      edPrivateEnc:     m['ed_private_enc'] as String?,
++      edPublicPem:      m['ed_public_pem'] as String?,
++      productCode:      m['product_code'] as String? ?? '',
+     );
+   }
+ }
+diff --git a/lib/screens/clients/client_screen.dart b/lib/screens/clients/client_screen.dart
+index 2fa24d7..8016e56 100644
+--- a/lib/screens/clients/client_screen.dart
++++ b/lib/screens/clients/client_screen.dart
+@@ -7,6 +7,9 @@ import 'package:url_launcher/url_launcher.dart';
+ import '../../models/models.dart';
+ import '../../services/database_service.dart';
+ import '../../services/license_service.dart';
++import '../../services/miftah_service.dart';
++import '../../services/license_duration.dart';
++import '../../services/build_config.dart';
+ import '../../theme/app_theme.dart';
+ import '../../widgets/widgets.dart';
+ import 'add_client_screen.dart';
+@@ -38,14 +41,71 @@ class _ClientScreenState extends State<ClientScreen> {
+   }
+ 
+   Future<void> _generateKey() async {
++    if (BuildConfig.isCustomer) {
++      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
++        content: Text('النسخة دي نسخة عميل — التفعيل بس، مفيش توليد مفاتيح'),
++        backgroundColor: AppColors.errorRed));
++      return;
++    }
+     setState(() => _loading = true);
+     try {
+-      final isPermanent = _client.expiresAt == null;
+-      final days = isPermanent ? 0 : (_client.daysLeft > 0 ? _client.daysLeft : 30);
++      // المدة: أي أيام / شهور / سنة / تاريخ مخصص / دائم
++      final initialDays = _client.expiresAt == null
++          ? 365
++          : (_client.daysLeft > 0 ? _client.daysLeft : 30);
++      final chosen = await showDurationDialog(context, initialDays: initialDays);
++      if (chosen == null) {
++        setState(() => _loading = false);
++        return;
++      }
++      final days = chosen.days;
++      final isPermanent = chosen.isPerpetual;
+ 
+       String key;
+ 
+-      if (widget.system.isHmac) {
++      if (widget.system.isEd25519) {
++        // ── النظام الموحّد: Ed25519 (Miftah) ──────────────────
++        final enc = widget.system.edPrivateEnc ?? '';
++        if (enc.isEmpty) {
++          if (mounted) {
++            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
++              content: Text('النظام ده مفيهوش مفتاح رئيسي — عدّل النظام وولّد مفتاح'),
++              backgroundColor: AppColors.errorRed));
++          }
++          setState(() => _loading = false);
++          return;
++        }
++        final pass = await _askPassphrase();
++        if (pass == null) {
++          setState(() => _loading = false);
++          return;
++        }
++        Uint8List seed;
++        try {
++          seed = await MiftahService.decryptSeed(enc, pass);
++        } catch (_) {
++          if (mounted) {
++            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
++              content: Text('كلمة السر غلط'),
++              backgroundColor: AppColors.errorRed));
++          }
++          setState(() => _loading = false);
++          return;
++        }
++        final stamp = DateTime.now();
++        final licenseId = 'LIC-${DateFormat('yyyyMMdd').format(stamp)}-'
++            '${stamp.millisecondsSinceEpoch % 10000}';
++        final issued = await MiftahService.issue(
++          seed: seed,
++          product: widget.system.productCode,
++          client: _client.name,
++          hwid: _client.hwid,
++          days: days,
++          edition: 'pro',
++          licenseId: licenseId,
++        );
++        key = issued['key'] as String;
++      } else if (widget.system.isHmac) {
+         // ── النظام الجديد: HMAC ──────────────────────────────
+         final secret = widget.system.hmacSecret ?? '';
+         if (secret.isEmpty) {
+@@ -117,6 +177,32 @@ class _ClientScreenState extends State<ClientScreen> {
+     setState(() => _loading = false);
+   }
+ 
++  Future<String?> _askPassphrase() async {
++    final controller = TextEditingController();
++    final result = await showDialog<String>(
++      context: context,
++      builder: (context) => AlertDialog(
++        title: const Text('كلمة سر المفتاح الخاص'),
++        content: TextField(
++          controller: controller,
++          obscureText: true,
++          autofocus: true,
++          decoration: const InputDecoration(labelText: 'كلمة السر'),
++        ),
++        actions: [
++          TextButton(
++            onPressed: () => Navigator.pop(context),
++            child: const Text('إلغاء')),
++          FilledButton(
++            onPressed: () => Navigator.pop(context, controller.text),
++            child: const Text('توليد المفتاح')),
++        ],
++      ),
++    );
++    if (result == null || result.isEmpty) return null;
++    return result;
++  }
++
+   void _openWhatsApp() async {
+     if (_client.fullPhone.isEmpty) {
+       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+diff --git a/lib/screens/home/home_screen.dart b/lib/screens/home/home_screen.dart
+index 4334e86..c10ba4c 100644
+--- a/lib/screens/home/home_screen.dart
++++ b/lib/screens/home/home_screen.dart
+@@ -64,7 +64,19 @@ class _HomeScreenState extends State<HomeScreen> {
+           child: const Text('حذف', style: TextStyle(color: AppColors.errorRed))),
+       ],
+     ));
+-    if (ok == true) { await DatabaseService.deleteSystem(sys.id!); _load(); }
++    if (ok == true) {
++      try {
++        await DatabaseService.deleteSystem(sys.id!);
++      } catch (e) {
++        if (mounted) {
++          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
++            content: Text(e is StateError ? e.message : 'مش قادر أحذف النظام: $e'),
++            backgroundColor: AppColors.errorRed));
++        }
++        return;
++      }
++      _load();
++    }
+   }
+ 
+   @override
+diff --git a/lib/screens/systems/add_system_screen.dart b/lib/screens/systems/add_system_screen.dart
+index 11e2fed..19749ea 100644
+--- a/lib/screens/systems/add_system_screen.dart
++++ b/lib/screens/systems/add_system_screen.dart
+@@ -1,10 +1,12 @@
+ import 'dart:ui' as ui;
+ import 'dart:convert';
+ import 'package:flutter/material.dart';
++import 'package:flutter/services.dart';
+ import 'package:file_picker/file_picker.dart';
+ import '../../models/models.dart';
+ import '../../services/database_service.dart';
+ import '../../services/license_service.dart';
++import '../../services/miftah_service.dart';
+ import '../../theme/app_theme.dart';
+ import '../../widgets/widgets.dart';
+ 
+@@ -22,12 +24,21 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+   final _secretCtrl   = TextEditingController();
+   bool  _saving       = false;
+ 
+-  LicenseType _licenseType = LicenseType.ecdsa;
++  // النظام الموحّد هو الافتراضي للأنظمة الجديدة.
++  LicenseType _licenseType = LicenseType.ed25519;
+ 
+   String? _privateKeyB64;
+   String? _publicKeyPem;
+   String? _keyFileName;
+ 
++  // النظام الموحّد (Ed25519)
++  final _productCodeCtrl = TextEditingController();
++  final _passCtrl        = TextEditingController();
++  final _pass2Ctrl       = TextEditingController();
++  String? _edPrivateEnc;   // البذرة مشفّرة — MFENC1:...
++  String? _edPublicPem;    // المفتاح العام اللي بيتحط جوه البرنامج
++  bool    _edBusy = false;
++
+   // قائمة النسخ
+   final List<_VersionEntry> _versions = [];
+ 
+@@ -42,6 +53,9 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+       _keyFileName      = 'مفتاح محمّل';
+       _licenseType      = s.licenseType;
+       _secretCtrl.text  = s.hmacSecret ?? '';
++      _productCodeCtrl.text = s.productCode;
++      _edPrivateEnc     = s.edPrivateEnc;
++      _edPublicPem      = s.edPublicPem;
+       for (final v in s.versions) {
+         _versions.add(_VersionEntry(
+           nameCtrl: TextEditingController(text: v.name),
+@@ -71,6 +85,61 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+     });
+   }
+ 
++  String? _passphraseProblem() {
++    final pass = _passCtrl.text;
++    if (pass.length < 8) return 'كلمة السر لازم ٨ حروف على الأقل';
++    if (pass != _pass2Ctrl.text) return 'كلمة السر والتأكيد مش زي بعض';
++    return null;
++  }
++
++  Future<void> _generateMasterKey() async {
++    final problem = _passphraseProblem();
++    if (problem != null) {
++      ScaffoldMessenger.of(context).showSnackBar(
++        SnackBar(content: Text(problem), backgroundColor: AppColors.errorRed));
++      return;
++    }
++    setState(() => _edBusy = true);
++    try {
++      final keyPair = await MiftahService.generateMasterKey();
++      final enc = await MiftahService.encryptSeed(keyPair['seed']!, _passCtrl.text);
++      setState(() {
++        _edPrivateEnc = enc;
++        _edPublicPem  = MiftahService.publicKeyPem(keyPair['publicKey']!);
++      });
++    } catch (e) {
++      ScaffoldMessenger.of(context).showSnackBar(
++        SnackBar(content: Text('خطأ: \$e'), backgroundColor: AppColors.errorRed));
++    }
++    setState(() => _edBusy = false);
++  }
++
++  Future<void> _importMasterKey() async {
++    final problem = _passphraseProblem();
++    if (problem != null) {
++      ScaffoldMessenger.of(context).showSnackBar(
++        SnackBar(content: Text(problem), backgroundColor: AppColors.errorRed));
++      return;
++    }
++    final picked = await FilePicker.platform.pickFiles(type: FileType.any, withData: true);
++    if (picked == null || picked.files.single.bytes == null) return;
++    setState(() => _edBusy = true);
++    try {
++      final pem  = utf8.decode(picked.files.single.bytes!);
++      final seed = MiftahService.seedFromPem(pem);
++      final enc  = await MiftahService.encryptSeed(seed, _passCtrl.text);
++      final pub  = await MiftahService.derivePublicKey(seed);
++      setState(() {
++        _edPrivateEnc = enc;
++        _edPublicPem  = MiftahService.publicKeyPem(pub);
++      });
++    } catch (e) {
++      ScaffoldMessenger.of(context).showSnackBar(
++        SnackBar(content: Text('خطأ: \$e'), backgroundColor: AppColors.errorRed));
++    }
++    setState(() => _edBusy = false);
++  }
++
+   Future<void> _save() async {
+     if (!_formKey.currentState!.validate()) return;
+ 
+@@ -87,6 +156,20 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+         backgroundColor: AppColors.errorRed));
+       return;
+     }
++    if (_licenseType == LicenseType.ed25519) {
++      if (_productCodeCtrl.text.trim().isEmpty) {
++        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
++          content: Text('أدخل كود المنتج (مثال: nabd-clinic)'),
++          backgroundColor: AppColors.errorRed));
++        return;
++      }
++      if ((_edPrivateEnc ?? '').isEmpty || (_edPublicPem ?? '').isEmpty) {
++        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
++          content: Text('ولّد مفتاح رئيسي جديد أو ارفع ملف مفتاح PEM الأول'),
++          backgroundColor: AppColors.errorRed));
++        return;
++      }
++    }
+ 
+     setState(() => _saving = true);
+     try {
+@@ -109,6 +192,9 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+         iconBase64:       widget.existing?.iconBase64,
+         licenseType:      _licenseType,
+         hmacSecret:       _licenseType == LicenseType.hmac ? _secretCtrl.text.trim() : null,
++        edPrivateEnc:     _licenseType == LicenseType.ed25519 ? _edPrivateEnc : null,
++        edPublicPem:      _licenseType == LicenseType.ed25519 ? _edPublicPem : null,
++        productCode:      _productCodeCtrl.text.trim(),
+       );
+       if (widget.existing == null) {
+         await DatabaseService.insertSystem(system);
+@@ -149,14 +235,24 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+             Row(children: [
+               Expanded(
+                 child: _TypeChip(
+-                  label: '🔑 HMAC (جديد)',
+-                  subtitle: 'للأنظمة الجديدة\nبدون ملف مفتاح',
++                  label: '🔏 Ed25519 (موحّد)',
++                  subtitle: 'الأنظمة الجديدة\nتوقيع قوي',
++                  selected: _licenseType == LicenseType.ed25519,
++                  color: const Color(0xFF7B5BFF),
++                  onTap: () => setState(() => _licenseType = LicenseType.ed25519),
++                ),
++              ),
++              const SizedBox(width: 8),
++              Expanded(
++                child: _TypeChip(
++                  label: '🔑 HMAC (قديم)',
++                  subtitle: 'ضعيف — للباك أب\nبس',
+                   selected: _licenseType == LicenseType.hmac,
+                   color: const Color(0xFF0F6B5C),
+                   onTap: () => setState(() => _licenseType = LicenseType.hmac),
+                 ),
+               ),
+-              const SizedBox(width: 10),
++              const SizedBox(width: 8),
+               Expanded(
+                 child: _TypeChip(
+                   label: '🔐 ECDSA (قديم)',
+@@ -196,6 +292,98 @@ class _AddSystemScreenState extends State<AddSystemScreen> {
+               const SizedBox(height: 20),
+             ],
+ 
++            // ── النظام الموحّد Ed25519 ───────────────────────
++            if (_licenseType == LicenseType.ed25519) ...[
++              AppTextField(
++                label: 'كود المنتج',
++                hint: 'nabd-clinic',
++                controller: _productCodeCtrl,
++                textDir: ui.TextDirection.ltr,
++                validator: (v) => _licenseType == LicenseType.ed25519 && (v?.trim().isEmpty ?? true)
++                    ? 'أدخل كود المنتج' : null,
++              ),
++              const SizedBox(height: 6),
++              const Text('نفس الكود اللي البرنامج بيدوّر عليه جوه المفتاح (nabd-clinic, saidali-pharmacy, …)',
++                style: TextStyle(fontSize: 11, color: Colors.grey)),
++              const SizedBox(height: 14),
++
++              Row(children: [
++                Expanded(
++                  child: TextFormField(
++                    controller: _passCtrl,
++                    obscureText: true,
++                    textDirection: ui.TextDirection.ltr,
++                    decoration: const InputDecoration(
++                      labelText: 'كلمة سر المفتاح الخاص', hintText: '••••••••', isDense: true),
++                  ),
++                ),
++                const SizedBox(width: 10),
++                Expanded(
++                  child: TextFormField(
++                    controller: _pass2Ctrl,
++                    obscureText: true,
++                    textDirection: ui.TextDirection.ltr,
++                    decoration: const InputDecoration(
++                      labelText: 'تأكيد كلمة السر', hintText: '••••••••', isDense: true),
++                  ),
++                ),
++              ]),
++              const SizedBox(height: 8),
++              Row(children: [
++                Expanded(
++                  child: OutlinedButton.icon(
++                    icon: const Icon(Icons.auto_awesome, size: 18),
++                    label: Text(_edBusy ? '…' : 'توليد مفتاح رئيسي جديد'),
++                    onPressed: _edBusy ? null : _generateMasterKey,
++                  ),
++                ),
++                const SizedBox(width: 8),
++                Expanded(
++                  child: OutlinedButton.icon(
++                    icon: const Icon(Icons.upload_file, size: 18),
++                    label: const Text('رفع ملف مفتاح PEM'),
++                    onPressed: _edBusy ? null : _importMasterKey,
++                  ),
++                ),
++              ]),
++              const SizedBox(height: 10),
++              if (_edPublicPem != null) ...[
++                Container(
++                  padding: const EdgeInsets.all(12),
++                  decoration: BoxDecoration(
++                    color: AppColors.successGreen.withOpacity(0.08),
++                    borderRadius: BorderRadius.circular(12),
++                    border: Border.all(color: AppColors.successGreen.withOpacity(0.35)),
++                  ),
++                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
++                    Row(children: [
++                      const Icon(Icons.verified_user, size: 16, color: AppColors.successGreen),
++                      const SizedBox(width: 6),
++                      const Text('المفتاح العام — بيتحط جوه البرنامج',
++                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
++                      const Spacer(),
++                      TextButton(
++                        style: TextButton.styleFrom(padding: EdgeInsets.zero),
++                        onPressed: () {
++                          Clipboard.setData(ClipboardData(text: _edPublicPem!));
++                          ScaffoldMessenger.of(context).showSnackBar(
++                            const SnackBar(content: Text('تم نسخ المفتاح العام')));
++                        },
++                        child: const Text('نسخ'),
++                      ),
++                    ]),
++                    const SizedBox(height: 6),
++                    SelectableText(_edPublicPem!,
++                      style: const TextStyle(fontFamily: 'monospace', fontSize: 10.5)),
++                  ]),
++                ),
++                const SizedBox(height: 10),
++              ],
++              const Text('المفتاح الخاص بيتخزن مشفّر على الجهاز ده بس — ومش بيتحط في أي برنامج بيتسلّم للعميل.',
++                style: TextStyle(fontSize: 11, color: Colors.grey)),
++              const SizedBox(height: 18),
++            ],
++
+             // ── النسخ ────────────────────────────────────────
+             Row(children: [
+               const Text('نسخ الإصدار',
+diff --git a/lib/services/build_config.dart b/lib/services/build_config.dart
+new file mode 100644
+index 0000000..50941f5
+--- /dev/null
++++ b/lib/services/build_config.dart
+@@ -0,0 +1,24 @@
++/// علامة البناء: نسخة المطوّر (توليد المفاتيح) أو نسخة العميل (تفعيل وتحقق بس).
++///
++///   flutter build apk --dart-define=BUILD_FLAVOR=customer
++///
++/// الافتراضي vendor عشان البيلدات القديمة تفضل زي ما هي.
++class BuildConfig {
++  static const String flavor = String.fromEnvironment(
++    'BUILD_FLAVOR',
++    defaultValue: 'vendor',
++  );
++
++  static bool get isCustomer => flavor.toLowerCase() == 'customer';
++  static bool get isVendor => !isCustomer;
++
++  /// العلامة الموحّدة على شاشات التفعيل وفي التطبيق.
++  static const String brand = 'Nexus Arab';
++  static const String author = 'Mohamed-Nitro';
++  static const String brandLine = '$brand — $author';
++
++  /// نص دورة الانتهاء (نفس السلوك في كل البرامج).
++  static const int expiryNoticeDays = 4;   // إشعار كل يوم قبل الانتهاء
++  static const int graceDays = 1;          // يوم سماح بعد الانتهاء
++  static const String renewMessage = 'للتجديد يرجى التوجه للمطور';
++}
+diff --git a/lib/services/database_service.dart b/lib/services/database_service.dart
+index 1d3cf72..a83920d 100644
+--- a/lib/services/database_service.dart
++++ b/lib/services/database_service.dart
+@@ -12,7 +12,7 @@ class DatabaseService {
+ 
+   static Future<Database> _init() async {
+     final path = join(await getDatabasesPath(), 'vendor.db');
+-    return openDatabase(path, version: 4, onCreate: _onCreate, onUpgrade: _onUpgrade);
++    return openDatabase(path, version: 5, onCreate: _onCreate, onUpgrade: _onUpgrade);
+   }
+ 
+   static Future<void> _onCreate(Database db, int version) async {
+@@ -26,7 +26,10 @@ class DatabaseService {
+         created_at TEXT NOT NULL,
+         icon_base64 TEXT,
+         license_type TEXT NOT NULL DEFAULT 'ecdsa',
+-        hmac_secret TEXT
++        hmac_secret TEXT,
++        ed_private_enc TEXT,
++        ed_public_pem TEXT,
++        product_code TEXT DEFAULT ''
+       )''');
+     await db.execute('''
+       CREATE TABLE clients(
+@@ -76,6 +79,12 @@ class DatabaseService {
+       try { await db.execute("ALTER TABLE systems ADD COLUMN hmac_secret TEXT"); } catch (_) {}
+       // private_key_b64 بقى اختياري للأنظمة الجديدة
+     }
++    if (oldVersion < 5) {
++      // النظام الموحّد Ed25519 (Miftah)
++      try { await db.execute("ALTER TABLE systems ADD COLUMN ed_private_enc TEXT"); } catch (_) {}
++      try { await db.execute("ALTER TABLE systems ADD COLUMN ed_public_pem TEXT"); } catch (_) {}
++      try { await db.execute("ALTER TABLE systems ADD COLUMN product_code TEXT DEFAULT ''"); } catch (_) {}
++    }
+   }
+ 
+   // ── Systems ──────────────────────────────────────────────────
+@@ -85,8 +94,20 @@ class DatabaseService {
+   static Future<void> updateSystem(SystemModel s) async =>
+     (await database).update('systems', s.toMap(), where: 'id=?', whereArgs: [s.id]);
+ 
+-  static Future<void> deleteSystem(int id) async {
++  static Future<int> countSystemClients(int systemId) async {
++    final r = await (await database).rawQuery(
++      'SELECT COUNT(*) as c FROM clients WHERE system_id=?', [systemId]);
++    return (r.first['c'] as int?) ?? 0;
++  }
++
++  /// حذف نظام — بيرفض لو عليه عملاء إلا لو [force] اتمرر.
++  /// العملاء وسجل مفاتيحهم بيتمسحوا مع النظام، فمش مسموح بالحذف بالغلط.
++  static Future<void> deleteSystem(int id, {bool force = false}) async {
+     final db = await database;
++    final clients = await countSystemClients(id);
++    if (clients > 0 && !force) {
++      throw StateError('النظام ده عليه $clients عميل — احذف العملاء الأول');
++    }
+     await db.delete('systems',  where: 'id=?', whereArgs: [id]);
+     await db.delete('clients',  where: 'system_id=?', whereArgs: [id]);
+   }
+diff --git a/lib/services/license_duration.dart b/lib/services/license_duration.dart
+new file mode 100644
+index 0000000..e79c3ba
+--- /dev/null
++++ b/lib/services/license_duration.dart
+@@ -0,0 +1,206 @@
++import 'package:flutter/material.dart';
++import '../theme/app_theme.dart';
++
++/// مدة الترخيص: أي عدد أيام، أي عدد شهور، سنة، تاريخ مخصص، أو دائم.
++class LicenseDuration {
++  /// 0 = دائم
++  final int days;
++  final String label;
++
++  const LicenseDuration(this.days, this.label);
++
++  bool get isPerpetual => days == 0;
++
++  DateTime? get expiresAt =>
++      isPerpetual ? null : DateTime.now().add(Duration(days: days));
++
++  static DateTime addMonths(DateTime start, int months) {
++    var year = start.year;
++    var month = start.month + months;
++    year += (month - 1) ~/ 12;
++    month = (month - 1) % 12 + 1;
++    final lastDay = DateTime(year, month + 1, 0).day;
++    final day = start.day > lastDay ? lastDay : start.day;
++    return DateTime(year, month, day, start.hour, start.minute);
++  }
++
++  static LicenseDuration fromDays(int days) {
++    if (days <= 0) return const LicenseDuration(0, 'دائم');
++    if (days % 365 == 0) return LicenseDuration(days, '${days ~/ 365} سنة');
++    if (days % 30 == 0) return LicenseDuration(days, '${days ~/ 30} شهر');
++    return LicenseDuration(days, '$days يوم');
++  }
++
++  static const List<LicenseDuration> presets = [
++    LicenseDuration(30, 'شهر'),
++    LicenseDuration(60, 'شهرين'),
++    LicenseDuration(90, '٣ شهور'),
++    LicenseDuration(180, '٦ شهور'),
++    LicenseDuration(365, 'سنة'),
++    LicenseDuration(730, 'سنتين'),
++  ];
++}
++
++Future<LicenseDuration?> showDurationDialog(
++  BuildContext context, {
++  int initialDays = 365,
++}) {
++  return showDialog<LicenseDuration>(
++    context: context,
++    builder: (_) => _DurationDialog(initialDays: initialDays),
++  );
++}
++
++class _DurationDialog extends StatefulWidget {
++  final int initialDays;
++  const _DurationDialog({required this.initialDays});
++
++  @override
++  State<_DurationDialog> createState() => _DurationDialogState();
++}
++
++class _DurationDialogState extends State<_DurationDialog> {
++  late int _days;
++  final _daysCtrl   = TextEditingController();
++  final _monthsCtrl = TextEditingController();
++  bool _perpetual   = false;
++
++  @override
++  void initState() {
++    super.initState();
++    _days = widget.initialDays > 0 ? widget.initialDays : 365;
++    _perpetual = widget.initialDays == 0;
++    _daysCtrl.text = '$_days';
++  }
++
++  void _setDays(int days) {
++    setState(() {
++      _days = days;
++      _perpetual = days == 0;
++      _daysCtrl.text = days == 0 ? '' : '$days';
++      _monthsCtrl.clear();
++    });
++  }
++
++  void _applyMonths(int months) {
++    final target = LicenseDuration.addMonths(DateTime.now(), months);
++    final days = target.difference(DateTime.now()).inDays;
++    _setDays(days <= 0 ? 1 : days);
++  }
++
++  Future<void> _pickDate() async {
++    final now = DateTime.now();
++    final picked = await showDatePicker(
++      context: context,
++      initialDate: now.add(const Duration(days: 365)),
++      firstDate: now.add(const Duration(days: 1)),
++      lastDate: DateTime(now.year + 20),
++    );
++    if (picked == null) return;
++    final days = picked.difference(now).inDays;
++    _setDays(days <= 0 ? 1 : days);
++  }
++
++  String get _summary {
++    if (_perpetual) return 'ترخيص دائم — مفيش تاريخ انتهاء';
++    final expiry = DateTime.now().add(Duration(days: _days));
++    final date = '${expiry.year}/${expiry.month.toString().padLeft(2, '0')}/${expiry.day.toString().padLeft(2, '0')}';
++    return 'ينتهي في $date — $_days يوم';
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final isDark = Theme.of(context).brightness == Brightness.dark;
++    return AlertDialog(
++      title: const Text('مدة الترخيص', style: TextStyle(fontSize: 17)),
++      content: SizedBox(
++        width: 420,
++        child: SingleChildScrollView(
++          child: Column(
++            mainAxisSize: MainAxisSize.min,
++            crossAxisAlignment: CrossAxisAlignment.start,
++            children: [
++              Wrap(
++                spacing: 8,
++                runSpacing: 8,
++                children: LicenseDuration.presets.map((preset) {
++                  final selected = !_perpetual && _days == preset.days;
++                  return ChoiceChip(
++                    label: Text(preset.label, style: const TextStyle(fontSize: 12.5)),
++                    selected: selected,
++                    onSelected: (_) => _setDays(preset.days),
++                  );
++                }).toList(),
++              ),
++              const SizedBox(height: 16),
++              Row(children: [
++                Expanded(
++                  child: TextField(
++                    controller: _daysCtrl,
++                    keyboardType: TextInputType.number,
++                    decoration: const InputDecoration(
++                      labelText: 'أيام', hintText: '45', isDense: true),
++                    onChanged: (value) {
++                      final parsed = int.tryParse(value) ?? 0;
++                      if (parsed > 0) setState(() { _days = parsed; _perpetual = false; });
++                    },
++                  ),
++                ),
++                const SizedBox(width: 10),
++                Expanded(
++                  child: TextField(
++                    controller: _monthsCtrl,
++                    keyboardType: TextInputType.number,
++                    decoration: const InputDecoration(
++                      labelText: 'شهور', hintText: '3', isDense: true),
++                    onChanged: (value) {
++                      final months = int.tryParse(value) ?? 0;
++                      if (months > 0) _applyMonths(months);
++                    },
++                  ),
++                ),
++              ]),
++              const SizedBox(height: 10),
++              Row(children: [
++                TextButton.icon(
++                  icon: const Icon(Icons.event, size: 18),
++                  label: const Text('تاريخ نهاية مخصص'),
++                  onPressed: _pickDate,
++                ),
++                const Spacer(),
++                Checkbox(
++                  value: _perpetual,
++                  onChanged: (value) => _setDays(value == true ? 0 : 365),
++                ),
++                const Text('دائم', style: TextStyle(fontSize: 13)),
++              ]),
++              const SizedBox(height: 6),
++              Container(
++                width: double.infinity,
++                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
++                decoration: BoxDecoration(
++                  color: (isDark ? AppColors.darkCard : AppColors.lightCardAlt),
++                  borderRadius: BorderRadius.circular(10),
++                  border: Border.all(
++                    color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
++                ),
++                child: Text(_summary, style: const TextStyle(fontSize: 12.5)),
++              ),
++            ],
++          ),
++        ),
++      ),
++      actions: [
++        TextButton(
++          onPressed: () => Navigator.pop(context),
++          child: const Text('إلغاء')),
++        FilledButton(
++          onPressed: () {
++            final days = _perpetual ? 0 : (_days <= 0 ? 1 : _days);
++            Navigator.pop(context, LicenseDuration.fromDays(days));
++          },
++          child: const Text('توليد المفتاح')),
++      ],
++    );
++  }
++}
+diff --git a/lib/services/license_service.dart b/lib/services/license_service.dart
+index d5fe14f..8d31925 100644
+--- a/lib/services/license_service.dart
++++ b/lib/services/license_service.dart
+@@ -11,8 +11,9 @@ import 'package:pointycastle/api.dart' show PrivateKeyParameter;
+ 
+ /// نوع نظام التوقيع
+ enum LicenseType {
+-  ecdsa, // النظام القديم (ECDSA) — للعيادة والأنظمة القديمة
+-  hmac,  // النظام الجديد (HMAC)  — للـ Template الجديد وكل الأنظمة الجديدة
++  ecdsa,   // النظام القديم (ECDSA) — للعيادة والأنظمة القديمة
++  hmac,    // النظام القديم الضعيف (HMAC) — بيتحفظ في الباك أب بس
++  ed25519, // النظام الموحّد الجديد — توقيع Ed25519 (Miftah)
+ }
+ 
+ class LicenseService {
+diff --git a/lib/services/miftah_service.dart b/lib/services/miftah_service.dart
+new file mode 100644
+index 0000000..54b0880
+--- /dev/null
++++ b/lib/services/miftah_service.dart
+@@ -0,0 +1,366 @@
++// Miftah — license issuing and verification in pure Dart.
++//
++// This is the vendor-side half used by the vendor-app (Flutter). Customer
++// builds ship the public key only; the private seed lives encrypted on the
++// vendor machine. Behaviour is byte-identical to packages/node and
++// packages/rust: the same payload string, the same Ed25519 signature, the same
++// status codes (test/miftah_service_test.dart pins this against a Node-issued key).
++
++import 'dart:convert';
++import 'dart:math';
++import 'dart:typed_data';
++
++import 'package:cryptography/cryptography.dart';
++
++class MiftahResult {
++  final bool ok;
++  final String code;
++  final String message;
++  final Map<String, dynamic>? payload;
++  final int? daysLeft;
++  final int? expiresAt;
++
++  const MiftahResult({
++    required this.ok,
++    required this.code,
++    required this.message,
++    this.payload,
++    this.daysLeft,
++    this.expiresAt,
++  });
++
++  String get client => (payload?['c'] ?? '').toString();
++}
++
++class MiftahService {
++  static const String prefix = 'MFT1';
++  static const int clockTolerance = 6 * 3600;
++  static const int warnDays = 14;
++
++  /// Field order is part of the format: the signature covers these exact bytes.
++  static const List<String> fieldOrder = ['v', 'kid', 'p', 'c', 'h', 'iat', 'exp', 'ed', 'id'];
++
++  static const Map<String, String> _messages = {
++    'OK': 'الترخيص ساري',
++    'OK_WARN_EXPIRING': 'الاشتراك قرب ينتهي — باقي {days} يوم',
++    'ERR_NO_KEY': 'مفيش مفتاح تفعيل على الجهاز ده. ابعت رقم الجهاز للمطوّر وهو يبعتلك المفتاح.',
++    'ERR_MALFORMED': 'صيغة المفتاح غير صحيحة. تأكد إنك نسخت المفتاح كامل من غير ما ينقص حرف.',
++    'ERR_VERSION': 'المفتاح ده بصيغة قديمة مش مدعومة في النسخة الحالية. اطلب مفتاح جديد.',
++    'ERR_BAD_SIGNATURE': 'المفتاح غير صالح أو اتعدّل فيه. اطلب مفتاح جديد من المطوّر.',
++    'ERR_WRONG_PRODUCT': 'المفتاح ده لنظام تاني ({product}). كل نظام له مفتاحه.',
++    'ERR_HWID': 'المفتاح ده مسجّل على جهاز تاني. ابعت رقم الجهاز الحالي للمطوّر.',
++    'ERR_EXPIRED': 'انتهى الاشتراك في {date}. جدّد الاشتراك عشان تكمل.',
++    'ERR_NOT_YET': 'تاريخ الجهاز أقدم من تاريخ إصدار المفتاح. ظبط التاريخ والوقت.',
++    'ERR_CLOCK': 'تاريخ الجهاز رجع لورا. ظبط التاريخ والوقت على الجهاز وبعدها افتح البرنامج.',
++    'ERR_STATE_TAMPER': 'بيانات الترخيص على الجهاز اتعدّلت. تواصل مع المطوّر.',
++  };
++
++  static String messageFor(String code, {Map<String, String> params = const {}}) {
++    var text = _messages[code] ?? 'خطأ غير معروف في الترخيص.';
++    params.forEach((key, value) => text = text.replaceAll('{$key}', value));
++    return text;
++  }
++
++  // ── Canonical payload ─────────────────────────────────────────────
++  static String canonicalPayload(Map<String, Object?> payload) {
++    final parts = <String>[];
++    for (final field in fieldOrder) {
++      if (!payload.containsKey(field)) continue;
++      final value = payload[field];
++      if (value == null) continue;
++      if (value is int) {
++        parts.add('"$field":$value');
++      } else {
++        parts.add('"$field":"${_escape(value.toString())}"');
++      }
++    }
++    return '{${parts.join(',')}}';
++  }
++
++  static String _escape(String value) {
++    final buffer = StringBuffer();
++    for (final rune in value.runes) {
++      switch (rune) {
++        case 0x22: buffer.write(r'\"'); break;
++        case 0x5C: buffer.write(r'\\'); break;
++        case 0x08: buffer.write(r'\b'); break;
++        case 0x0C: buffer.write(r'\f'); break;
++        case 0x0A: buffer.write(r'\n'); break;
++        case 0x0D: buffer.write(r'\r'); break;
++        case 0x09: buffer.write(r'\t'); break;
++        default:
++          if (rune < 0x20) {
++            buffer.write('\\u${rune.toRadixString(16).padLeft(4, '0')}');
++          } else {
++            buffer.writeCharCode(rune);
++          }
++      }
++    }
++    return buffer.toString();
++  }
++
++  // ── Base64url ─────────────────────────────────────────────────────
++  static String _b64u(List<int> bytes) => base64Url.encode(bytes).replaceAll('=', '');
++
++  static Uint8List _unb64u(String text) {
++    final normalized = text.replaceAll('-', '+').replaceAll('_', '/');
++    final padded = normalized + '=' * ((4 - normalized.length % 4) % 4);
++    return base64.decode(padded);
++  }
++
++  // ── Issuing ───────────────────────────────────────────────────────
++  static Future<Map<String, Object?>> issue({
++    required Uint8List seed,
++    required String product,
++    required String client,
++    required String hwid,
++    int days = 365,
++    String edition = 'pro',
++    String licenseId = '',
++    int? iat,
++    int? exp,
++  }) async {
++    final issuedAt = iat ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
++    final expiry = exp ?? (days > 0 ? issuedAt + days * 86400 : 0);
++    final payload = <String, Object?>{
++      'v': 2,
++      'kid': 'm1',
++      'p': product,
++      'c': client,
++      'h': hwid.trim().toUpperCase(),
++      'iat': issuedAt,
++      'exp': expiry,
++      'ed': edition,
++      'id': licenseId,
++    };
++    final payloadString = canonicalPayload(payload);
++    final algorithm = Ed25519();
++    final keyPair = await algorithm.newKeyPairFromSeed(seed);
++    final signature = await algorithm.sign(utf8.encode(payloadString), keyPair: keyPair);
++    return {
++      'key': '$prefix.${_b64u(utf8.encode(payloadString))}.${_b64u(signature.bytes)}',
++      'payload': payload,
++      'expiresAt': expiry,
++      'payloadString': payloadString,
++    };
++  }
++
++  // ── Verification ──────────────────────────────────────────────────
++  static Future<MiftahResult> verify({
++    required String key,
++    required List<int> publicKeyBytes,
++    required String product,
++    required String hwid,
++    int? now,
++  }) async {
++    final current = now ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
++    final cleaned = key.replaceAll(RegExp(r'\s+'), '');
++    if (cleaned.isEmpty) {
++      return MiftahResult(ok: false, code: 'ERR_NO_KEY', message: messageFor('ERR_NO_KEY'));
++    }
++    final parts = cleaned.split('.');
++    if (parts.length != 3 || parts[0].toUpperCase() != prefix) {
++      return MiftahResult(ok: false, code: 'ERR_MALFORMED', message: messageFor('ERR_MALFORMED'));
++    }
++    Uint8List payloadBytes;
++    Uint8List signatureBytes;
++    try {
++      payloadBytes = _unb64u(parts[1]);
++      signatureBytes = _unb64u(parts[2]);
++    } catch (_) {
++      return MiftahResult(ok: false, code: 'ERR_MALFORMED', message: messageFor('ERR_MALFORMED'));
++    }
++    if (signatureBytes.length != 64 || payloadBytes.isEmpty) {
++      return MiftahResult(ok: false, code: 'ERR_MALFORMED', message: messageFor('ERR_MALFORMED'));
++    }
++
++    final algorithm = Ed25519();
++    final signature = Signature(signatureBytes,
++        publicKey: SimplePublicKey(publicKeyBytes, type: KeyPairType.ed25519));
++    final valid = await algorithm.verify(payloadBytes, signature: signature);
++    if (!valid) {
++      return MiftahResult(ok: false, code: 'ERR_BAD_SIGNATURE', message: messageFor('ERR_BAD_SIGNATURE'));
++    }
++
++    Map<String, dynamic> payload;
++    try {
++      payload = jsonDecode(utf8.decode(payloadBytes)) as Map<String, dynamic>;
++    } catch (_) {
++      return MiftahResult(ok: false, code: 'ERR_MALFORMED', message: messageFor('ERR_MALFORMED'));
++    }
++
++    if (payload['v'] != 2) {
++      return MiftahResult(ok: false, code: 'ERR_VERSION', message: messageFor('ERR_VERSION'), payload: payload);
++    }
++    if (product.isNotEmpty && payload['p'] != product) {
++      return MiftahResult(
++        ok: false,
++        code: 'ERR_WRONG_PRODUCT',
++        message: messageFor('ERR_WRONG_PRODUCT', params: {'product': '${payload['p']}'}),
++        payload: payload,
++      );
++    }
++    final floating = '${payload['h']}' == '*';
++    if (!floating && _normalizeHwid('${payload['h']}') != _normalizeHwid(hwid)) {
++      return MiftahResult(ok: false, code: 'ERR_HWID', message: messageFor('ERR_HWID'), payload: payload);
++    }
++    final issuedAt = int.tryParse('${payload['iat']}') ?? 0;
++    final expiresAt = int.tryParse('${payload['exp']}') ?? 0;
++    if (issuedAt > 0 && current + clockTolerance < issuedAt) {
++      return MiftahResult(ok: false, code: 'ERR_NOT_YET', message: messageFor('ERR_NOT_YET'), payload: payload);
++    }
++    if (expiresAt > 0 && current > expiresAt) {
++      final date = DateTime.fromMillisecondsSinceEpoch(expiresAt * 1000, isUtc: true)
++          .toIso8601String()
++          .substring(0, 10);
++      return MiftahResult(
++        ok: false,
++        code: 'ERR_EXPIRED',
++        message: messageFor('ERR_EXPIRED', params: {'date': date}),
++        payload: payload,
++        expiresAt: expiresAt,
++      );
++    }
++
++    final daysLeft = expiresAt > 0 ? ((expiresAt - current) / 86400).ceil() : null;
++    final code = (daysLeft != null && daysLeft <= warnDays) ? 'OK_WARN_EXPIRING' : 'OK';
++    return MiftahResult(
++      ok: true,
++      code: code,
++      message: messageFor(code, params: {'days': '$daysLeft'}),
++      payload: payload,
++      daysLeft: daysLeft,
++      expiresAt: expiresAt,
++    );
++  }
++
++  static String _normalizeHwid(String value) =>
++      value.replaceAll(RegExp(r'[^0-9A-Za-z]'), '').toUpperCase();
++
++  // ── Master keys ───────────────────────────────────────────────────
++  static Future<Map<String, Uint8List>> generateMasterKey() async {
++    final algorithm = Ed25519();
++    final keyPair = await algorithm.newKeyPair();
++    final seed = await keyPair.extractPrivateKeyBytes();
++    final publicKey = await keyPair.extractPublicKey();
++    return {
++      'seed': Uint8List.fromList(seed),
++      'publicKey': Uint8List.fromList(publicKey.bytes),
++    };
++  }
++
++  static const List<int> _spkiPrefix = [
++    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
++  ];
++
++  static String publicKeyPem(List<int> publicKeyBytes) {
++    if (publicKeyBytes.length != 32) {
++      throw ArgumentError('Ed25519 public key must be 32 bytes');
++    }
++    final der = Uint8List.fromList([..._spkiPrefix, ...publicKeyBytes]);
++    final body = base64.encode(der);
++    final lines = <String>[];
++    for (var i = 0; i < body.length; i += 64) {
++      lines.add(body.substring(i, i + 64 > body.length ? body.length : i + 64));
++    }
++    return '-----BEGIN PUBLIC KEY-----\n${lines.join('\n')}\n-----END PUBLIC KEY-----\n';
++  }
++
++  static Uint8List publicKeyFromPem(String pem) {
++    final body = pem
++        .split('\n')
++        .where((line) => !line.trimLeft().startsWith('-----'))
++        .join()
++        .trim();
++    final der = base64.decode(body);
++    if (der.length != 44 || !_startsWith(der, _spkiPrefix)) {
++      throw const FormatException('not an Ed25519 public key (expected SubjectPublicKeyInfo)');
++    }
++    return Uint8List.fromList(der.sublist(12));
++  }
++
++  /// Reads the 32-byte seed from an unencrypted PKCS#8 PEM
++  /// ("-----BEGIN PRIVATE KEY-----", as exported by miftah-keygen / OpenSSL).
++  static Uint8List seedFromPem(String pem) {
++    if (pem.contains('ENCRYPTED')) {
++      throw const FormatException(
++          'المفتاح مشفّر بكلمة سر — استورد نسخة غير مشفرة أو ولّد مفتاح جديد من التطبيق');
++    }
++    final body = pem
++        .split('\n')
++        .where((line) => !line.trimLeft().startsWith('-----'))
++        .join()
++        .trim();
++    final der = base64.decode(body);
++    const pkcs8Prefix = [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
++    if (der.length == 32) return Uint8List.fromList(der); // raw seed file
++    if (der.length != 48 || !_startsWith(der, pkcs8Prefix)) {
++      throw const FormatException('صيغة المفتاح غير معروفة (متوقع PKCS#8 Ed25519)');
++    }
++    return Uint8List.fromList(der.sublist(16));
++  }
++
++  static Future<Uint8List> derivePublicKey(Uint8List seed) async {
++    final keyPair = await Ed25519().newKeyPairFromSeed(seed);
++    final publicKey = await keyPair.extractPublicKey();
++    return Uint8List.fromList(publicKey.bytes);
++  }
++
++  static bool _startsWith(List<int> data, List<int> prefix) {
++    if (data.length < prefix.length) return false;
++    for (var i = 0; i < prefix.length; i++) {
++      if (data[i] != prefix[i]) return false;
++    }
++    return true;
++  }
++
++  // ── Encrypted storage on the vendor machine ───────────────────────
++  static const String encPrefix = 'MFENC1';
++
++  static Future<String> encryptSeed(Uint8List seed, String passphrase) async {
++    final salt = _randomBytes(16);
++    final key = await _deriveKey(passphrase, salt);
++    final algorithm = AesGcm.with256bits();
++    final nonce = algorithm.newNonce();
++    final box = await algorithm.encrypt(seed, secretKey: key, nonce: nonce);
++    return [
++      encPrefix,
++      base64.encode(salt),
++      base64.encode(nonce),
++      base64.encode(box.cipherText),
++      base64.encode(box.mac.bytes),
++    ].join(':');
++  }
++
++  static Future<Uint8List> decryptSeed(String blob, String passphrase) async {
++    final parts = blob.split(':');
++    if (parts.length != 5 || parts[0] != encPrefix) {
++      throw const FormatException('صيغة المفتاح المشفّر غير معروفة');
++    }
++    final salt = base64.decode(parts[1]);
++    final nonce = base64.decode(parts[2]);
++    final cipherText = base64.decode(parts[3]);
++    final mac = Mac(base64.decode(parts[4]));
++    final key = await _deriveKey(passphrase, salt);
++    final algorithm = AesGcm.with256bits();
++    final clear = await algorithm.decrypt(
++      SecretBox(cipherText, nonce: nonce, mac: mac),
++      secretKey: key,
++    );
++    return Uint8List.fromList(clear);
++  }
++
++  static Future<SecretKey> _deriveKey(String passphrase, List<int> salt) {
++    final pbkdf2 = Pbkdf2(
++      macAlgorithm: Hmac.sha256(),
++      iterations: 150000,
++      bits: 256,
++    );
++    return pbkdf2.deriveKeyFromPassword(password: passphrase, nonce: salt);
++  }
++
++  static Uint8List _randomBytes(int length) {
++    final random = Random.secure();
++    return Uint8List.fromList(List<int>.generate(length, (_) => random.nextInt(256)));
++  }
++}
+diff --git a/pubspec.yaml b/pubspec.yaml
+index 340f3b3..bdef1cf 100644
+--- a/pubspec.yaml
++++ b/pubspec.yaml
+@@ -14,6 +14,7 @@ dependencies:
+   path_provider: ^2.1.2
+   pointycastle: ^3.7.4
+   crypto: ^3.0.3
++  cryptography: ^2.7.0
+   file_picker: ^8.0.0+1
+   share_plus: ^9.0.0
+   intl: ^0.19.0
+diff --git a/test/license_duration_test.dart b/test/license_duration_test.dart
+new file mode 100644
+index 0000000..89c11e8
+--- /dev/null
++++ b/test/license_duration_test.dart
+@@ -0,0 +1,42 @@
++import 'package:flutter_test/flutter_test.dart';
++import 'package:vendor_dashboard/services/license_duration.dart';
++
++void main() {
++  test('presets cover a month, months, a year and two years', () {
++    final days = LicenseDuration.presets.map((preset) => preset.days).toList();
++    expect(days, containsAll([30, 60, 90, 180, 365, 730]));
++  });
++
++  test('months add on the calendar, not on 30-day blocks', () {
++    final jan31 = DateTime(2026, 1, 31);
++    final feb = LicenseDuration.addMonths(jan31, 1);
++    expect(feb.month, 2);
++    expect(feb.day, 28); // 2026 is not a leap year
++    final march = LicenseDuration.addMonths(jan31, 2);
++    expect(march.month, 3);
++    expect(march.day, 31);
++    final nextYear = LicenseDuration.addMonths(jan31, 12);
++    expect(nextYear.year, 2027);
++    expect(nextYear.month, 1);
++  });
++
++  test('perpetual has no expiry', () {
++    const perpetual = LicenseDuration(0, 'دائم');
++    expect(perpetual.isPerpetual, isTrue);
++    expect(perpetual.expiresAt, isNull);
++  });
++
++  test('a day count produces the matching expiry date', () {
++    const duration = LicenseDuration(45, '45 يوم');
++    final expiry = duration.expiresAt!;
++    final diff = expiry.difference(DateTime.now()).inDays;
++    expect(diff, inInclusiveRange(44, 45));
++  });
++
++  test('fromDays labels days, months and years', () {
++    expect(LicenseDuration.fromDays(45).label, '45 يوم');
++    expect(LicenseDuration.fromDays(90).label, '3 شهر');
++    expect(LicenseDuration.fromDays(365).label, '1 سنة');
++    expect(LicenseDuration.fromDays(0).isPerpetual, isTrue);
++  });
++}
+diff --git a/test/miftah_service_test.dart b/test/miftah_service_test.dart
+new file mode 100644
+index 0000000..119ce8d
+--- /dev/null
++++ b/test/miftah_service_test.dart
+@@ -0,0 +1,159 @@
++import 'dart:convert';
++import 'dart:typed_data';
++
++import 'package:flutter_test/flutter_test.dart';
++import 'package:vendor_dashboard/services/miftah_service.dart';
++
++/// Deterministic TEST seed — the same one packages/node/test/fixtures.js uses.
++/// It is not the production key.
++const String seedHex = '4820ff92ca00cc389219008cf99efda572f2d0d54e76079c3027abd29b599e30';
++
++/// Produced by packages/node/lib/issue.js with that seed. If Dart drifts even
++/// one byte in the payload or the signature, these comparisons fail.
++const String nodePayload =
++    '{"v":2,"kid":"m1","p":"nabd-clinic","c":"عيادة النور","h":"CKYP-XEAG-C8Z5-XG3D","iat":1797775946,"exp":1829311946,"ed":"pro","id":"NB-0001"}';
++const String nodeKey =
++    'MFT1.eyJ2IjoyLCJraWQiOiJtMSIsInAiOiJuYWJkLWNsaW5pYyIsImMiOiLYudmK2KfYr9ipINin2YTZhtmI2LEiLCJoIjoiQ0tZUC1YRUFHLUM4WjUtWEczRCIsImlhdCI6MTc5Nzc3NTk0NiwiZXhwIjoxODI5MzExOTQ2LCJlZCI6InBybyIsImlkIjoiTkItMDAwMSJ9.hn22WKrIPJsXh46SDmvd6FBMXpShMMNn95mzap7ul6asJmxAZmB-1J4QCIeRXh6ydo4mwLym_uGhMoVo8xl5CQ';
++const String nodePublicPem =
++    '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAa2VsTW1wOIC1nw80Y/Fpomf64vzmE5KuX1FZyawpdTw=\n-----END PUBLIC KEY-----';
++
++const int iat = 1797775946;
++const int now = 1797775946;
++const String hwid = 'CKYP-XEAG-C8Z5-XG3D';
++
++Uint8List seedBytes() {
++  final bytes = Uint8List(seedHex.length ~/ 2);
++  for (var i = 0; i < bytes.length; i++) {
++    bytes[i] = int.parse(seedHex.substring(i * 2, i * 2 + 2), radix: 16);
++  }
++  return bytes;
++}
++
++void main() {
++  TestWidgetsFlutterBinding.ensureInitialized();
++
++  test('canonical payload matches the Node bytes exactly', () {
++    final payload = MiftahService.canonicalPayload({
++      'v': 2,
++      'kid': 'm1',
++      'p': 'nabd-clinic',
++      'c': 'عيادة النور',
++      'h': hwid,
++      'iat': iat,
++      'exp': 1829311946,
++      'ed': 'pro',
++      'id': 'NB-0001',
++    });
++    expect(payload, nodePayload);
++  });
++
++  test('a key issued in Dart is byte-identical to the Node key', () async {
++    final issued = await MiftahService.issue(
++      seed: seedBytes(),
++      product: 'nabd-clinic',
++      client: 'عيادة النور',
++      hwid: hwid,
++      days: 365,
++      edition: 'pro',
++      licenseId: 'NB-0001',
++      iat: iat,
++    );
++    expect(issued['payloadString'], nodePayload);
++    expect(issued['key'], nodeKey);
++  });
++
++  test('Dart verifies the Node-issued key', () async {
++    final result = await MiftahService.verify(
++      key: nodeKey,
++      publicKeyBytes: MiftahService.publicKeyFromPem(nodePublicPem),
++      product: 'nabd-clinic',
++      hwid: hwid,
++      now: now,
++    );
++    expect(result.ok, isTrue);
++    expect(result.code, 'OK');
++    expect(result.client, 'عيادة النور');
++    expect(result.daysLeft, 365);
++  });
++
++  test('derived public key matches the Node public key', () async {
++    final publicKey = await MiftahService.derivePublicKey(seedBytes());
++    expect(MiftahService.publicKeyPem(publicKey), nodePublicPem + '\n');
++  });
++
++  test('wrong machine is refused', () async {
++    final result = await MiftahService.verify(
++      key: nodeKey,
++      publicKeyBytes: MiftahService.publicKeyFromPem(nodePublicPem),
++      product: 'nabd-clinic',
++      hwid: 'AAAA-BBBB-CCCC-DDDD',
++      now: now,
++    );
++    expect(result.code, 'ERR_HWID');
++  });
++
++  test('wrong product is refused', () async {
++    final result = await MiftahService.verify(
++      key: nodeKey,
++      publicKeyBytes: MiftahService.publicKeyFromPem(nodePublicPem),
++      product: 'sufra-desktop',
++      hwid: hwid,
++      now: now,
++    );
++    expect(result.code, 'ERR_WRONG_PRODUCT');
++  });
++
++  test('expired key is refused', () async {
++    final result = await MiftahService.verify(
++      key: nodeKey,
++      publicKeyBytes: MiftahService.publicKeyFromPem(nodePublicPem),
++      product: 'nabd-clinic',
++      hwid: hwid,
++      now: 1829311946 + 86400,
++    );
++    expect(result.code, 'ERR_EXPIRED');
++  });
++
++  test('expiring within two weeks warns but opens', () async {
++    final result = await MiftahService.verify(
++      key: nodeKey,
++      publicKeyBytes: MiftahService.publicKeyFromPem(nodePublicPem),
++      product: 'nabd-clinic',
++      hwid: hwid,
++      now: 1829311946 - 5 * 86400,
++    );
++    expect(result.ok, isTrue);
++    expect(result.code, 'OK_WARN_EXPIRING');
++  });
++
++  test('tampered payload is refused', () async {
++    final parts = nodeKey.split('.');
++    final payload = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(parts[1])))) as Map<String, dynamic>;
++    payload['c'] = 'شركة تانية';
++    final forged = '${parts[0]}.${base64Url.encode(utf8.encode(jsonEncode(payload))).replaceAll('=', '')}.${parts[2]}';
++    final result = await MiftahService.verify(
++      key: forged,
++      publicKeyBytes: MiftahService.publicKeyFromPem(nodePublicPem),
++      product: 'nabd-clinic',
++      hwid: hwid,
++      now: now,
++    );
++    expect(result.code, 'ERR_BAD_SIGNATURE');
++  });
++
++  test('seed survives a PKCS#8 PEM round trip', () {
++    final seed = seedBytes();
++    const prefix = [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
++    final der = Uint8List.fromList([...prefix, ...seed]);
++    final pem = '-----BEGIN PRIVATE KEY-----\n${base64.encode(der)}\n-----END PRIVATE KEY-----\n';
++    expect(MiftahService.seedFromPem(pem), seed);
++  });
++
++  test('encrypted seed round trip, and a wrong passphrase fails', () async {
++    final seed = seedBytes();
++    final blob = await MiftahService.encryptSeed(seed, 'pass-1234');
++    expect(blob.startsWith('MFENC1:'), isTrue);
++    expect(await MiftahService.decryptSeed(blob, 'pass-1234'), seed);
++    expect(() => MiftahService.decryptSeed(blob, 'wrong'), throwsA(anything));
++  });
++}
