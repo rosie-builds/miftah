@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  node:
+    name: Node tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run node test suite
+        working-directory: packages/node
+        run: npm test
+
+  rust:
+    name: Rust tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo test
+        working-directory: packages/rust/miftah-verify
+        run: cargo test --locked
+
+  windows-cli:
+    name: Windows CLI (miftah-check.exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release binary
+        working-directory: packages/rust/miftah-verify
+        run: cargo build --release --locked
+      - name: Smoke test the binary
+        working-directory: packages/rust/miftah-verify
+        shell: pwsh
+        run: |
+          $exe = "target\release\miftah-check.exe"
+          if (!(Test-Path $exe)) { throw "binary missing" }
+          Get-Item $exe | Select-Object Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: miftah-check-windows-x64
+          path: packages/rust/miftah-verify/target/release/miftah-check.exe
+          if-no-files-found: error
+
+  release:
+    name: Attach Windows CLI to release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [node, rust, windows-cli]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: miftah-check-windows-x64
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" miftah-check.exe \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Miftah $TAG" \
+            --notes "Miftah license system $TAG — Windows CLI (miftah-check.exe). Node/Rust/Dart packages in the source tree."
